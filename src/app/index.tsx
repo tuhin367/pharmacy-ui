@@ -15,8 +15,10 @@ import { desc, eq, isNull } from 'drizzle-orm';
 import { db } from '@/core/db/client';
 import { items } from '@/core/db/schema';
 import { syncEngine, SyncState } from '@/core/sync/syncEngine';
+import { useAuth } from '@/core/auth/authContext';
 
 export default function HomeScreen() {
+  const { session, logout } = useAuth();
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [syncState, setSyncState] = useState<SyncState>(syncEngine.getState());
@@ -89,6 +91,30 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
+      {/* Active Pharmacist Profile Bar */}
+      {session && (
+        <View style={styles.sessionCard}>
+          <View style={styles.sessionLeft}>
+            <View style={styles.avatarBadge}>
+              <Text style={styles.avatarText}>
+                {session.fullName.charAt(0).toUpperCase()}
+              </Text>
+            </View>
+            <View style={styles.sessionDetails}>
+              <Text style={styles.sessionName} numberOfLines={1}>
+                {session.fullName}
+              </Text>
+              <Text style={styles.sessionPharmacy} numberOfLines={1}>
+                🏥 {session.pharmacyName} • <Text style={styles.designationText}>{session.designation}</Text>
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity style={styles.logoutButton} onPress={logout}>
+            <Text style={styles.logoutButtonText}>Sign Out</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Sync Status Banner */}
       <View style={[styles.statusBanner, { backgroundColor: badge.bg }]}>
         <View style={styles.statusLeft}>
@@ -186,6 +212,70 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc', padding: 16 },
+  sessionCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  sessionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
+  },
+  avatarBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#0284c7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  avatarText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  sessionDetails: {
+    flex: 1,
+  },
+  sessionName: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  sessionPharmacy: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  designationText: {
+    color: '#0284c7',
+    fontWeight: '600',
+  },
+  logoutButton: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: '#fee2e2',
+  },
+  logoutButtonText: {
+    color: '#b91c1c',
+    fontSize: 12,
+    fontWeight: '600',
+  },
   statusBanner: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -229,7 +319,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   addButton: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#0284c7',
     paddingVertical: 12,
     borderRadius: 8,
     alignItems: 'center',
@@ -242,7 +332,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   listHeaderTitle: { fontSize: 16, fontWeight: '700', color: '#1e293b' },
-  navLink: { fontSize: 13, color: '#2563eb', fontWeight: '500' },
+  navLink: { fontSize: 13, color: '#0284c7', fontWeight: '500' },
   listContent: { paddingBottom: 24 },
   card: {
     backgroundColor: '#ffffff',
