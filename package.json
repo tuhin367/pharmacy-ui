@@ -4,6 +4,7 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.0.28",
+    "@expo/vector-icons": "^15.0.2",
     "@react-native-community/netinfo": "12.0.1",
     "axios": "^1.21.1",
     "drizzle-orm": "^0.45.4",

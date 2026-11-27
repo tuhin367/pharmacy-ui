@@ -1,0 +1,128 @@
+import React, { useState } from 'react';
+import { View } from 'react-native';
+import { useAuth } from '@/core/auth/authContext';
+import { usePharmacyData } from '../hooks/usePharmacyData';
+import { DashboardShell } from './DashboardShell';
+import { DashboardTile } from './DashboardTile';
+import { PharmacyFeatureModals } from './PharmacyFeatureModals';
+import {
+  DashboardActionKey,
+  DashboardTab,
+  DashboardTileItem,
+  MedicineWithStock,
+} from '../types';
+
+interface MintRoleDashboardProps {
+  roleLabel: 'Owner' | 'Manager' | 'Staff';
+  isOwner?: boolean;
+  tiles: DashboardTileItem[];
+}
+
+export function MintRoleDashboard({
+  roleLabel,
+  isOwner = false,
+  tiles,
+}: MintRoleDashboardProps) {
+  const { session } = useAuth();
+  const storeId = session?.pharmacyId || 'STORE-DEMO-01';
+  const workerId = session?.workerId || 'WORKER-01';
+
+  const {
+    medicineList,
+    recentBills,
+    staffList,
+    categories,
+    pharmacies,
+    createPosBill,
+    addManualMedicine,
+    updateWorkerDesignation,
+  } = usePharmacyData(storeId, workerId);
+
+  const [activeTab, setActiveTab] = useState<DashboardTab>('home');
+  const [activeModal, setActiveModal] = useState<
+    DashboardActionKey | 'notifications' | null
+  >(null);
+  const [preselectedMed, setPreselectedMed] =
+    useState<MedicineWithStock | null>(null);
+
+  const handleTilePress = (key: DashboardActionKey) => {
+    setPreselectedMed(null);
+    if (key === 'search_medicine') {
+      setActiveTab('search');
+      return;
+    }
+    if (key === 'order_list') {
+      setActiveTab('cart');
+      return;
+    }
+    setActiveModal(key);
+  };
+
+  // Chunk tiles into rows of 3 for balanced mobile grid
+  const rows: DashboardTileItem[][] = [];
+  for (let i = 0; i < tiles.length; i += 3) {
+    rows.push(tiles.slice(i, i + 3));
+  }
+
+  return (
+    <>
+      <DashboardShell
+        themeVariant="mint"
+        roleLabel={roleLabel}
+        showBell
+        bannerVariant="aim_to_sell"
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onBellPress={() => setActiveModal('notifications')}
+        medicineList={medicineList}
+        recentBills={recentBills}
+        onQuickBill={(med) => {
+          setPreselectedMed(med);
+          setActiveModal('bill_manual');
+        }}
+      >
+        <View>
+          {rows.map((row, rowIndex) => (
+            <View
+              key={rowIndex}
+              className="flex-row justify-between mb-3"
+            >
+              {row.map((tile) => (
+                <View key={tile.key} style={{ width: '31.5%' }}>
+                  <DashboardTile
+                    item={tile}
+                    themeVariant="mint"
+                    onPress={() => handleTilePress(tile.key)}
+                  />
+                </View>
+              ))}
+              {row.length < 3 &&
+                Array.from({ length: 3 - row.length }).map((_, idx) => (
+                  <View key={`empty-${idx}`} style={{ width: '31.5%' }} />
+                ))}
+            </View>
+          ))}
+        </View>
+      </DashboardShell>
+
+      <PharmacyFeatureModals
+        activeModal={activeModal}
+        onClose={() => {
+          setActiveModal(null);
+          setPreselectedMed(null);
+        }}
+        isOwner={isOwner}
+        storeId={storeId}
+        medicineList={medicineList}
+        recentBills={recentBills}
+        staffList={staffList}
+        categories={categories}
+        pharmacies={pharmacies}
+        preselectedMed={preselectedMed}
+        onCreateBill={createPosBill}
+        onAddMedicine={addManualMedicine}
+        onUpdateDesignation={updateWorkerDesignation}
+      />
+    </>
+  );
+}

@@ -1,16 +1,16 @@
 import '@/global.css';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { AppState, Text, View, ActivityIndicator } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import NetInfo from '@react-native-community/netinfo';
-import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
-import { db } from '@/core/db/client';
+import { migrate } from 'drizzle-orm/expo-sqlite/migrator';
+import { initDatabase } from '@/core/db/client';
 import migrations from '../../drizzle/migrations';
 import { syncEngine } from '@/core/sync/syncEngine';
 import { AuthProvider, useAuth } from '@/core/auth/authContext';
 
 function NavigationRoot() {
-  const { session, isLoading } = useAuth();
+  const { session, pendingRegistration, isLoading } = useAuth();
   const segments = useSegments() as string[];
   const router = useRouter();
 
@@ -20,11 +20,15 @@ function NavigationRoot() {
     const inAuthGroup = segments[0] === '(auth)';
 
     if (!session && !inAuthGroup) {
-      router.replace('/(auth)/login' as any);
+      if (pendingRegistration) {
+        router.replace('/(auth)/verification' as any);
+      } else {
+        router.replace('/(auth)/login' as any);
+      }
     } else if (session && inAuthGroup) {
       router.replace('/' as any);
     }
-  }, [session, isLoading, segments]);
+  }, [session, pendingRegistration, isLoading, segments]);
 
   if (isLoading) {
     return (
@@ -37,17 +41,52 @@ function NavigationRoot() {
   return (
     <Stack screenOptions={{ headerBackTitle: 'Back' }}>
       <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-      <Stack.Screen name="index" options={{ title: 'Sync Pharma' }} />
+      <Stack.Screen
+        name="index"
+        options={{
+          headerShown: false,
+        }}
+      />
       <Stack.Screen name="explore" options={{ title: 'Explore' }} />
     </Stack>
   );
 }
 
 export default function RootLayout() {
-  const { success, error } = useMigrations(db, migrations);
+  const [dbState, setDbState] = useState<{ success: boolean; error: Error | null }>({
+    success: false,
+    error: null,
+  });
 
   useEffect(() => {
-    if (!success) return;
+    let mounted = true;
+
+    async function bootstrapDb() {
+      try {
+        const database = await initDatabase();
+        await migrate(database, migrations);
+        if (mounted) {
+          setDbState({ success: true, error: null });
+        }
+      } catch (err: any) {
+        console.error('Database migration error:', err);
+        if (mounted) {
+          setDbState({
+            success: false,
+            error: err instanceof Error ? err : new Error(String(err)),
+          });
+        }
+      }
+    }
+
+    bootstrapDb();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dbState.success) return;
 
     // Trigger sync on boot, network reconnect, and app foreground
     syncEngine.run();
@@ -68,18 +107,24 @@ export default function RootLayout() {
       unsubscribeNet();
       appSub.remove();
     };
-  }, [success]);
+  }, [dbState.success]);
 
-  if (error) {
+  if (dbState.error) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
         <Text style={{ color: 'red', fontWeight: 'bold', fontSize: 16 }}>Database Migration Error</Text>
-        <Text style={{ marginTop: 8, color: '#333' }}>{error.message}</Text>
+        <Text style={{ marginTop: 8, color: '#333' }}>{dbState.error.message}</Text>
       </View>
     );
   }
 
-  if (!success) return null;
+  if (!dbState.success) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f8fafc' }}>
+        <ActivityIndicator size="large" color="#0284c7" />
+      </View>
+    );
+  }
 
   return (
     <AuthProvider>

@@ -8,16 +8,25 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Alert,
 } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
 import { router } from 'expo-router';
-import { useAuth, RegisterPayload } from '@/core/auth/authContext';
+import { useAuth } from '@/core/auth/authContext';
+import { PendingRegistrationPayload } from '@/core/sync/syncEngine';
+
+type TabType = 'OWNER' | 'USER';
+type DesignationType = 'staff' | 'customer';
 
 export default function RegisterScreen() {
-  const { register } = useAuth();
-  const [role, setRole] = useState<'owner' | 'staff'>('owner');
+  const { registerOffline } = useAuth();
+  const [activeTab, setActiveTab] = useState<TabType>('OWNER');
 
-  // User fields
+  // Owner specific fields
+  const [pharmacyName, setPharmacyName] = useState('');
+  const [drugLicense, setDrugLicense] = useState('');
+  const [storeAddress, setStoreAddress] = useState('');
+
+  // Common personal fields
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -25,25 +34,27 @@ export default function RegisterScreen() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Pharmacy fields (for owner)
-  const [pharmacyName, setPharmacyName] = useState('');
-  const [licenseNumber, setLicenseNumber] = useState('');
-  const [address, setAddress] = useState('');
-
-  // Staff fields
-  const [designation, setDesignation] = useState('Stuff');
+  // User specific fields
+  const [designation, setDesignation] = useState<DesignationType>('staff');
+  const [storeId, setStoreId] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleRegister = async () => {
-    // Validation
+    setErrorMsg(null);
+
+    // Common validations
     if (!fullName.trim()) {
-      setErrorMsg('Please enter your full name.');
+      setErrorMsg('Full Name is required.');
       return;
     }
     if (!phone.trim()) {
-      setErrorMsg('Please enter your contact mobile number.');
+      setErrorMsg('Mobile Phone Number is required.');
+      return;
+    }
+    if (!password) {
+      setErrorMsg('Password is required.');
       return;
     }
     if (password.length < 6) {
@@ -55,41 +66,59 @@ export default function RegisterScreen() {
       return;
     }
 
-    if (role === 'owner') {
+    // Role specific validations
+    if (activeTab === 'OWNER') {
       if (!pharmacyName.trim()) {
-        setErrorMsg('Please enter your pharmacy name.');
+        setErrorMsg('Pharmacy / Store Name is required.');
         return;
       }
-      if (!address.trim()) {
-        setErrorMsg('Please enter your pharmacy address.');
+      if (!storeAddress.trim()) {
+        setErrorMsg('Store Address is required.');
+        return;
+      }
+    } else {
+      if (designation === 'staff' && !storeId.trim()) {
+        setErrorMsg('Store ID is required for staff account.');
         return;
       }
     }
 
-    setErrorMsg(null);
-    setLoading(true);
-
     try {
-      const payload: RegisterPayload = {
-        fullName,
-        phone,
-        email: email.trim() || undefined,
-        password,
-        role,
-        pharmacyName: role === 'owner' ? pharmacyName : undefined,
-        licenseNumber: role === 'owner' ? licenseNumber : undefined,
-        address: role === 'owner' ? address : undefined,
-        designation: role === 'staff' ? designation : 'Owner',
+      setLoading(true);
+
+      const payload: PendingRegistrationPayload = {
+        type: activeTab === 'OWNER' ? 'owner' : 'user',
+        data: {
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          email: email.trim() || undefined,
+          password,
+          ...(activeTab === 'OWNER'
+            ? {
+                pharmacyName: pharmacyName.trim(),
+                drugLicense: drugLicense.trim() || undefined,
+                address: storeAddress.trim(),
+              }
+            : {
+                designation,
+                storeId: designation === 'staff' ? storeId.trim() : undefined,
+              }),
+        },
+        registeredAt: Date.now(),
       };
 
-      const res = await register(payload);
-      if (res.success) {
-        router.replace('/');
-      } else {
-        setErrorMsg(res.message || 'Registration failed.');
+      // Save registration offline in SQLite
+      const res = await registerOffline(payload);
+
+      if (!res.success) {
+        setErrorMsg(res.message || 'Failed to save registration locally.');
+        return;
       }
+
+      // Navigate to Account Verification page
+      router.replace('/(auth)/verification' as any);
     } catch (err: any) {
-      setErrorMsg(err.message || 'An unexpected error occurred.');
+      setErrorMsg(err.message || 'An error occurred during registration.');
     } finally {
       setLoading(false);
     }
@@ -97,265 +126,426 @@ export default function RegisterScreen() {
 
   return (
     <KeyboardAvoidingView
-      className="flex-1 bg-slate-50"
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      className="flex-1 bg-slate-50"
     >
-      <StatusBar style="dark" />
       <ScrollView
         contentContainerStyle={{ flexGrow: 1 }}
-        className="flex-1"
         keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
       >
-        <View className="px-5 pt-4 pb-10">
-          {/* Header */}
-          <View className="mb-5">
-            <Pressable
-              className="mb-3 self-start"
-              onPress={() => router.back()}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Text className="text-sm font-semibold text-sky-600">
-                ← Back to Sign In
-              </Text>
-            </Pressable>
-            <Text className="text-2xl font-extrabold text-slate-900 tracking-tight">
-              Register Pharmacy Account
+        <View className="px-5 pt-8 pb-12 w-full max-w-md mx-auto">
+          {/* Back to Sign In Link */}
+          <Pressable
+            hitSlop={8}
+            onPress={() => router.replace('/(auth)/login' as any)}
+            className="flex-row items-center mb-3"
+          >
+            <Text className="text-xs font-semibold text-sky-600">
+              ← Back to Sign In
             </Text>
-           
-          </View>
+          </Pressable>
 
-          {/* Role Segmented Selector */}
-          <View className="flex-row bg-slate-200 rounded-xl p-1 mb-5">
+          {/* Screen Title */}
+          <Text className="text-2xl font-bold text-slate-900 tracking-tight mb-4">
+            Create an Account
+          </Text>
+
+          {/* Segmented Control Tabs */}
+          <View className="bg-slate-200 p-1 rounded-xl flex-row mb-5">
             <Pressable
-              className={`flex-1 py-2.5 items-center rounded-lg ${
-                role === 'owner' ? 'bg-white' : 'bg-transparent'
-              }`}
               onPress={() => {
-                setRole('owner');
+                setActiveTab('OWNER');
                 setErrorMsg(null);
               }}
+              style={{
+                backgroundColor: activeTab === 'OWNER' ? '#ffffff' : 'transparent',
+                borderColor: activeTab === 'OWNER' ? '#e2e8f0' : 'transparent',
+              }}
+              className="flex-1 py-2.5 rounded-lg items-center justify-center border"
             >
               <Text
-                className={`text-xs ${
-                  role === 'owner'
-                    ? 'text-sky-600 font-bold'
-                    : 'text-slate-600 font-semibold'
-                }`}
+                style={{ color: activeTab === 'OWNER' ? '#0284c7' : '#475569' }}
+                className="text-xs font-bold"
               >
-                 Pharmacy Owner
+                Pharmacy Owner
               </Text>
             </Pressable>
+
             <Pressable
-              className={`flex-1 py-2.5 items-center rounded-lg ${
-                role === 'staff' ? 'bg-white' : 'bg-transparent'
-              }`}
               onPress={() => {
-                setRole('staff');
+                setActiveTab('USER');
                 setErrorMsg(null);
               }}
+              style={{
+                backgroundColor: activeTab === 'USER' ? '#ffffff' : 'transparent',
+                borderColor: activeTab === 'USER' ? '#e2e8f0' : 'transparent',
+              }}
+              className="flex-1 py-2.5 rounded-lg items-center justify-center flex-row border"
             >
+              <Text className="text-xs mr-1">👤</Text>
               <Text
-                className={`text-xs ${
-                  role === 'staff'
-                    ? 'text-sky-600 font-bold'
-                    : 'text-slate-600 font-semibold'
-                }`}
+                style={{ color: activeTab === 'USER' ? '#0284c7' : '#475569' }}
+                className="text-xs font-bold"
               >
-                 Counter Staff
+                User
               </Text>
             </Pressable>
           </View>
 
-          {/* Form Card */}
-          <View className="bg-white rounded-2xl p-5 border border-slate-200">
-            {errorMsg ? (
-              <View className="bg-red-50 border border-red-200 rounded-xl p-3 mb-4">
-                <Text className="text-xs font-semibold text-red-700">
-                  ⚠️ {errorMsg}
-                </Text>
-              </View>
-            ) : null}
+          {/* Error Banner */}
+          {errorMsg && (
+            <View className="bg-red-50 border border-red-200 rounded-xl p-3 mb-4">
+              <Text className="text-xs font-medium text-red-700 leading-relaxed">
+                ⚠️ {errorMsg}
+              </Text>
+            </View>
+          )}
 
-            {/* Owner Pharmacy Fields */}
-            {role === 'owner' ? (
+          {/* Main Form Container Card */}
+          <View className="bg-white rounded-2xl border border-slate-200 p-5 mb-6">
+            {/* ========================================================== */}
+            {/* PHARMACY OWNER TAB CONTENT                                 */}
+            {/* ========================================================== */}
+            {activeTab === 'OWNER' && (
               <>
-                <Text className="text-xs font-bold text-sky-700 uppercase tracking-wider mb-3.5 pb-1.5 border-b border-slate-100">
-                  Pharmacy Information
+                {/* SECTION 1: STORE INFORMATION */}
+                <Text className="text-sky-800 text-[11px] font-bold tracking-wider mb-3">
+                  STORE INFORMATION
                 </Text>
 
                 <View className="mb-3.5">
-                  <Text className="text-xs font-semibold text-slate-700 mb-1.5">
-                     Store Name 
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Pharmacy / Store Name *
                   </Text>
                   <TextInput
-                    className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-                   
-                    placeholderTextColor="#94a3b8"
                     value={pharmacyName}
                     onChangeText={setPharmacyName}
+                    placeholder="Enter pharmacy name"
+                    placeholderTextColor="#94a3b8"
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
                   />
                 </View>
 
                 <View className="mb-3.5">
-                  <Text className="text-xs font-semibold text-slate-700 mb-1.5">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
                     Drug License / Reg Number
                   </Text>
                   <TextInput
-                    className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-                    
+                    value={drugLicense}
+                    onChangeText={setDrugLicense}
+                    placeholder="Enter license number (optional)"
                     placeholderTextColor="#94a3b8"
-                    value={licenseNumber}
-                    onChangeText={setLicenseNumber}
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
                   />
                 </View>
 
-                <View className="mb-3.5">
-                  <Text className="text-xs font-semibold text-slate-700 mb-1.5">
-                    Store Address 
+                <View className="mb-4">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Store Address *
                   </Text>
                   <TextInput
-                    className="h-16 border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 bg-slate-50"
-                    
+                    value={storeAddress}
+                    onChangeText={setStoreAddress}
+                    placeholder="Street, District / City"
                     placeholderTextColor="#94a3b8"
-                    value={address}
-                    onChangeText={setAddress}
-                    multiline
-                    numberOfLines={2}
-                    textAlignVertical="top"
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
                   />
                 </View>
-              </>
-            ) : (
-              <>
-                <Text className="text-xs font-bold text-sky-700 uppercase tracking-wider mb-3.5 pb-1.5 border-b border-slate-100">
-                  Staff Details
+
+                {/* SECTION 2: PERSONAL INFORMATION */}
+                <Text className="text-sky-800 text-[11px] font-bold tracking-wider mb-3 mt-2">
+                  PERSONAL INFORMATION
                 </Text>
 
                 <View className="mb-3.5">
-                  <Text className="text-xs font-semibold text-slate-700 mb-1.5">
-                    Designation 
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Full Name *
                   </Text>
                   <TextInput
-                    className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-                   
+                    value={fullName}
+                    onChangeText={setFullName}
+                    placeholder="Enter your full name"
                     placeholderTextColor="#94a3b8"
-                    value={designation}
-                    onChangeText={setDesignation}
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
                   />
                 </View>
+
+                <View className="mb-3.5">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Mobile Phone Number *
+                  </Text>
+                  <TextInput
+                    value={phone}
+                    onChangeText={setPhone}
+                    placeholder="01700000000"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="phone-pad"
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                <View className="mb-3.5">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Email Address (Optional)
+                  </Text>
+                  <TextInput
+                    value={email}
+                    onChangeText={setEmail}
+                    placeholder="name@example.com"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                <View className="mb-3.5">
+                  <View className="flex-row justify-between items-center mb-1">
+                    <Text className="text-xs font-semibold text-slate-700">
+                      Password
+                    </Text>
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => setShowPassword(!showPassword)}
+                    >
+                      <Text className="text-xs font-semibold text-sky-600">
+                        {showPassword ? 'Hide' : 'Show'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <TextInput
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder="Enter password"
+                    placeholderTextColor="#94a3b8"
+                    secureTextEntry={!showPassword}
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                <View className="mb-5">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Confirm Password
+                  </Text>
+                  <TextInput
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    placeholder="Confirm password"
+                    placeholderTextColor="#94a3b8"
+                    secureTextEntry={!showPassword}
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                {/* Submit Button */}
+                <Pressable
+                  onPress={handleRegister}
+                  disabled={loading}
+                  style={{ opacity: loading ? 0.7 : 1 }}
+                  className="py-3.5 rounded-xl items-center justify-center bg-[#0284c7] active:bg-sky-700"
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#ffffff" size="small" />
+                  ) : (
+                    <Text className="text-white font-bold text-sm tracking-wide">
+                      Register Pharmacy & Owner Account
+                    </Text>
+                  )}
+                </Pressable>
               </>
             )}
 
-            {/* Personal Information */}
-            <Text className="text-xs font-bold text-sky-700 uppercase tracking-wider mt-2 mb-3.5 pb-1.5 border-b border-slate-100">
-              Personal & Credentials
-            </Text>
-
-            <View className="mb-3.5">
-              <Text className="text-xs font-semibold text-slate-700 mb-1.5">
-                Full Name 
-              </Text>
-              <TextInput
-                className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-                
-                placeholderTextColor="#94a3b8"
-                value={fullName}
-                onChangeText={setFullName}
-              />
-            </View>
-
-            <View className="mb-3.5">
-              <Text className="text-xs font-semibold text-slate-700 mb-1.5">
-                Mobile Phone Number *
-              </Text>
-              <TextInput
-                className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-                
-                placeholderTextColor="#94a3b8"
-                value={phone}
-                onChangeText={setPhone}
-                keyboardType="phone-pad"
-              />
-            </View>
-
-            <View className="mb-3.5">
-              <Text className="text-xs font-semibold text-slate-700 mb-1.5">
-                Email Address (Optional)
-              </Text>
-              <TextInput
-                className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-               
-                placeholderTextColor="#94a3b8"
-                value={email}
-                onChangeText={setEmail}
-                keyboardType="email-address"
-                autoCapitalize="none"
-              />
-            </View>
-
-            <View className="mb-3.5">
-              <View className="flex-row justify-between items-center mb-1.5">
-                <Text className="text-xs font-semibold text-slate-700">
-                  Password 
+            {/* ========================================================== */}
+            {/* USER TAB CONTENT (Staff / Customer)                         */}
+            {/* ========================================================== */}
+            {activeTab === 'USER' && (
+              <>
+                <Text className="text-sky-800 text-[11px] font-bold tracking-wider mb-3">
+                  PERSONAL INFORMATION
                 </Text>
-                <Pressable onPress={() => setShowPassword(!showPassword)}>
-                  <Text className="text-xs font-semibold text-sky-600">
-                    {showPassword ? 'Hide' : 'Show'}
+
+                <View className="mb-3.5">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Full Name *
+                  </Text>
+                  <TextInput
+                    value={fullName}
+                    onChangeText={setFullName}
+                    placeholder="Enter your full name"
+                    placeholderTextColor="#94a3b8"
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                <View className="mb-3.5">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Mobile Phone Number *
+                  </Text>
+                  <TextInput
+                    value={phone}
+                    onChangeText={setPhone}
+                    placeholder="01700000000"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="phone-pad"
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                <View className="mb-3.5">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Email Address (Optional)
+                  </Text>
+                  <TextInput
+                    value={email}
+                    onChangeText={setEmail}
+                    placeholder="name@example.com"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                <View className="mb-3.5">
+                  <View className="flex-row justify-between items-center mb-1">
+                    <Text className="text-xs font-semibold text-slate-700">
+                      Password
+                    </Text>
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => setShowPassword(!showPassword)}
+                    >
+                      <Text className="text-xs font-semibold text-sky-600">
+                        {showPassword ? 'Hide' : 'Show'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <TextInput
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder="Enter password"
+                    placeholderTextColor="#94a3b8"
+                    secureTextEntry={!showPassword}
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                <View className="mb-4">
+                  <Text className="text-xs font-semibold text-slate-700 mb-1">
+                    Confirm Password
+                  </Text>
+                  <TextInput
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    placeholder="Confirm password"
+                    placeholderTextColor="#94a3b8"
+                    secureTextEntry={!showPassword}
+                    className="border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-900 bg-white text-sm"
+                  />
+                </View>
+
+                {/* Store ID container for Staff */}
+                {designation === 'staff' && (
+                  <View className="border border-sky-300 rounded-xl p-3.5 bg-sky-50/40 mb-4">
+                    <Text className="text-xs font-semibold text-sky-900 mb-1.5">
+                      Store ID *
+                    </Text>
+                    <TextInput
+                      value={storeId}
+                      onChangeText={setStoreId}
+                      placeholder="e.g. STORE-001 or pharmacy code"
+                      placeholderTextColor="#94a3b8"
+                      className="border border-sky-200 rounded-lg px-3 py-2 text-slate-900 bg-white text-sm"
+                    />
+                  </View>
+                )}
+
+                {/* SELECT DESIGNATION RADIO BUTTONS */}
+                <Text className="text-sky-800 text-[11px] font-bold tracking-wider mb-2.5 mt-1">
+                  SELECT DESIGNATION
+                </Text>
+
+                {/* Option 1: Staff */}
+                <Pressable
+                  onPress={() => setDesignation('staff')}
+                  style={{
+                    borderColor: designation === 'staff' ? '#0ea5e9' : '#cbd5e1',
+                    backgroundColor: designation === 'staff' ? '#f0f9ff' : '#ffffff',
+                  }}
+                  className="border rounded-xl p-3.5 mb-2.5 flex-row items-center"
+                >
+                  <View
+                    style={{
+                      borderColor: designation === 'staff' ? '#0284c7' : '#94a3b8',
+                      backgroundColor: designation === 'staff' ? '#0284c7' : '#ffffff',
+                    }}
+                    className="w-5 h-5 rounded-full border items-center justify-center mr-3"
+                  >
+                    {designation === 'staff' && (
+                      <View className="w-2 h-2 rounded-full bg-white" />
+                    )}
+                  </View>
+                  <Text className="text-sm font-semibold text-slate-800">
+                    Staff
                   </Text>
                 </Pressable>
-              </View>
-              <TextInput
-                className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-               
-                placeholderTextColor="#94a3b8"
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-              />
-            </View>
 
-            <View className="mb-3.5">
-              <Text className="text-xs font-semibold text-slate-700 mb-1.5">
-                Confirm Password 
-              </Text>
-              <TextInput
-                className="h-11 border border-slate-300 rounded-xl px-3.5 text-sm text-slate-900 bg-slate-50"
-               
-                placeholderTextColor="#94a3b8"
-                value={confirmPassword}
-                onChangeText={setConfirmPassword}
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-              />
-            </View>
+                {/* Option 2: Customer */}
+                <Pressable
+                  onPress={() => setDesignation('customer')}
+                  style={{
+                    borderColor: designation === 'customer' ? '#0ea5e9' : '#cbd5e1',
+                    backgroundColor: designation === 'customer' ? '#f0f9ff' : '#ffffff',
+                  }}
+                  className="border rounded-xl p-3.5 mb-5 flex-row items-center"
+                >
+                  <View
+                    style={{
+                      borderColor: designation === 'customer' ? '#0284c7' : '#94a3b8',
+                      backgroundColor: designation === 'customer' ? '#0284c7' : '#ffffff',
+                    }}
+                    className="w-5 h-5 rounded-full border items-center justify-center mr-3"
+                  >
+                    {designation === 'customer' && (
+                      <View className="w-2 h-2 rounded-full bg-white" />
+                    )}
+                  </View>
+                  <Text className="text-sm font-semibold text-slate-800">
+                    Customer
+                  </Text>
+                </Pressable>
 
-            {/* Register Button */}
-            <Pressable
-              className={`bg-sky-600 h-12 rounded-xl items-center justify-center mt-3 ${
-                loading ? 'opacity-60' : 'active:bg-sky-700'
-              }`}
-              onPress={handleRegister}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color="#ffffff" size="small" />
-              ) : (
-                <Text className="text-white text-sm font-bold">
-                  {role === 'owner' ? 'Register Pharmacy & Account' : 'Register Staff Account'}
-                </Text>
-              )}
-            </Pressable>
+                {/* Submit Button */}
+                <Pressable
+                  onPress={handleRegister}
+                  disabled={loading}
+                  style={{ opacity: loading ? 0.7 : 1 }}
+                  className="py-3.5 rounded-xl items-center justify-center bg-[#0284c7] active:bg-sky-700"
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#ffffff" size="small" />
+                  ) : (
+                    <Text className="text-white font-bold text-sm tracking-wide">
+                      {designation === 'staff'
+                        ? 'Register Staff Account'
+                        : 'Register Customer Account'}
+                    </Text>
+                  )}
+                </Pressable>
+              </>
+            )}
           </View>
 
-          {/* Footer */}
-          <View className="flex-row justify-center items-center mt-6">
-            <Text className="text-sm text-slate-500">
-              Already have an account?
+          {/* Footer Link */}
+          <View className="flex-row justify-center items-center">
+            <Text className="text-xs text-slate-500">
+              Already have an account?{' '}
             </Text>
-            <Pressable onPress={() => router.replace('/(auth)/login' as any)}>
-              <Text className="text-sm font-bold text-sky-600 ml-1.5">
+            <Pressable
+              hitSlop={8}
+              onPress={() => router.replace('/(auth)/login' as any)}
+            >
+              <Text className="text-xs font-bold text-sky-600">
                 Sign In
               </Text>
             </Pressable>
