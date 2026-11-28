@@ -50,6 +50,7 @@ function NavigationRoot() {
       <Stack.Screen name="suppliers/index" options={{ headerShown: false }} />
       <Stack.Screen name="suppliers/add" options={{ headerShown: false }} />
       <Stack.Screen name="inventory/update" options={{ headerShown: false }} />
+      <Stack.Screen name="bills/generate" options={{ headerShown: false }} />
       <Stack.Screen name="explore" options={{ title: 'Explore' }} />
     </Stack>
   );

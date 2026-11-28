@@ -5,6 +5,7 @@ import { items, syncMeta } from '../db/schema';
 import { apiClient, API_URL } from '../api/apiClient';
 import { syncPendingSuppliers } from '@/features/suppliers/supplierService';
 import { syncPendingInventoryUpdates } from '@/features/medicines/medicineService';
+import { syncPendingBills } from '@/features/bills/billService';
 
 export type SyncState = 'IDLE' | 'SYNCING' | 'SUCCESS' | 'ERROR' | 'OFFLINE';
 type SyncListener = (state: SyncState, message?: string) => void;
@@ -258,10 +259,11 @@ export const syncEngine = {
 
     setSyncState('SYNCING');
     try {
-      // 0. Auto-sync any offline pending account registration, suppliers & inventory updates first
+      // 0. Auto-sync any offline pending account registration, suppliers, inventory updates & bills first
       await syncEngine.syncPendingRegistration();
       await syncPendingSuppliers();
       await syncPendingInventoryUpdates();
+      await syncPendingBills();
 
       // 1. PUSH: Fetch local pending rows
       const pending = await db

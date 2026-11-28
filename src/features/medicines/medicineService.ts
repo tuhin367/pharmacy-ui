@@ -266,6 +266,7 @@ export async function getLocalMedicines(
       id: med.id,
       serverId: med.serverId,
       batchId: batch.id,
+      batchServerId: batch.serverId,
       pharmacyId: batch.pharmacyId,
       pharmacyName: resolvedPharmacyName,
       brandName: med.brandName,
@@ -515,6 +516,11 @@ async function cacheRemoteInventoryToLocal(
         .insert(medBatch)
         .values({
           id: batchId,
+          serverId:
+            raw.batchServerId ??
+            (raw.batch_id != null && !Number.isNaN(Number(raw.batch_id))
+              ? Number(raw.batch_id)
+              : null),
           pharmacyId: itemPharmacyId,
           medId,
           batchNumber: String(raw.batchNumber ?? raw.batch_number ?? ''),
@@ -528,6 +534,11 @@ async function cacheRemoteInventoryToLocal(
         .onConflictDoUpdate({
           target: medBatch.id,
           set: {
+            serverId:
+              raw.batchServerId ??
+              (raw.batch_id != null && !Number.isNaN(Number(raw.batch_id))
+                ? Number(raw.batch_id)
+                : existingBatch[0]?.serverId ?? null),
             pharmacyId: itemPharmacyId,
             batchNumber: String(raw.batchNumber ?? raw.batch_number ?? ''),
             expiryDate: String(raw.expiryDate ?? raw.expiry_date ?? ''),

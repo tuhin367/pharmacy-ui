@@ -21,6 +21,7 @@ import {
   fetchMedicinesOfflineFirst,
   getLocalMedicines,
 } from '@/features/medicines/medicineService';
+import { fetchBillsForPharmacy } from '@/features/bills/billService';
 import { DashboardRole, MedicineWithStock, StaffMemberItem } from '../types';
 
 export function usePharmacyData(
@@ -85,10 +86,16 @@ export function usePharmacyData(
       setSuppliers(allDealers);
       setPharmacies(allPharmacies);
 
-      // 2. If online, sync remote inventory in background without blocking local results
-      const syncResult = await fetchMedicinesOfflineFirst({ role, pharmacyId });
+      // 2. If online, sync remote inventory & bills in background without blocking local results
+      const [syncResult, remoteBills] = await Promise.all([
+        fetchMedicinesOfflineFirst({ role, pharmacyId }),
+        role === 'customer' ? Promise.resolve(scopedBills) : fetchBillsForPharmacy(pharmacyId),
+      ]);
       setMedicineList(syncResult.medicines);
       setMedicineSourceLabel(syncResult.sourceLabel);
+      if (role !== 'customer') {
+        setRecentBills(remoteBills);
+      }
     } catch (err) {
       console.error('Error loading pharmacy data:', err);
     } finally {

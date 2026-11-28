@@ -7,8 +7,10 @@ import {
   FlatList,
   ScrollView,
   RefreshControl,
+  Modal,
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
+import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
   DashboardThemeVariant,
@@ -39,6 +41,7 @@ export function MedicineSearchView({
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [selectedMed, setSelectedMed] = useState<MedicineWithStock | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,8 +61,8 @@ export function MedicineSearchView({
 
   const isCream = themeVariant === 'cream';
   const shouldShowPharmacy = showPharmacyName ?? isCream;
-  const primaryColor = isCream ? '#f29339' : '#00a86b';
-  const cardBorder = isCream ? '#e6d3be' : '#86efac';
+  const primaryColor = isCream ? '#f29339' : '#16a34a';
+  const cardBorder = isCream ? '#e6d3be' : '#4ade80';
   const textPrimary = darkAccent ? '#f8fafc' : '#0f172a';
   const textSecondary = darkAccent ? '#cbd5e1' : '#64748b';
 
@@ -99,144 +102,117 @@ export function MedicineSearchView({
     }
   };
 
-  const renderMedicineCard = ({ item: med }: { item: MedicineWithStock }) => {
-    const isOut = med.quantityAvailable <= 0;
-    const isLow = med.quantityAvailable > 0 && med.quantityAvailable < 15;
-    const stockBg = isOut ? '#fee2e2' : isLow ? '#fef3c7' : '#d1fae5';
-    const stockColor = isOut ? '#b91c1c' : isLow ? '#92400e' : '#065f46';
-    const stockLabel = isOut
-      ? 'Out of Stock'
-      : isLow
-        ? `Low: ${med.quantityAvailable}`
-        : `Stock: ${med.quantityAvailable}`;
+  const getBoxStyle = (qty: number) => {
+    if (qty <= 0) {
+      return {
+        bg: '#fca5a5', // Red box when quantity is 0
+        border: '#ef4444',
+        iconColor: '#dc2626',
+        qtyColor: '#7f1d1d',
+      };
+    }
+    if (qty <= 5) {
+      return {
+        bg: '#fef08a', // Yellow box when quantity <= 5
+        border: '#eab308',
+        iconColor: '#ca8a04',
+        qtyColor: '#713f12',
+      };
+    }
+    return {
+      bg: isCream ? '#fffaf3' : '#dcfce7',
+      border: isCream ? '#e6d3be' : '#4ade80',
+      iconColor: isCream ? '#b45309' : '#16a34a',
+      qtyColor: '#0f172a',
+    };
+  };
+
+  const renderMedicineRow = ({ item: med }: { item: MedicineWithStock }) => {
+    const box = getBoxStyle(med.quantityAvailable);
+    const locationOrPharmacy = shouldShowPharmacy
+      ? med.pharmacyName || med.shelfLocation || 'Not assigned'
+      : med.shelfLocation || 'Not assigned';
 
     return (
-      <View
+      <Pressable
+        onPress={() => setSelectedMed(med)}
         style={{
-          borderColor: cardBorder,
+          backgroundColor: box.bg,
+          borderColor: box.border,
           borderWidth: 1.2,
         }}
-        className="bg-white rounded-2xl p-4 mb-3"
+        className="rounded-2xl px-3.5 py-3 mb-2.5 flex-row items-center"
       >
-        <View className="flex-row justify-between items-start">
-          <View className="flex-1 mr-3">
-            <Text className="text-sm font-bold text-slate-900">
-              {med.brandName}{' '}
-              <Text className="text-xs font-semibold text-slate-500">
-                ({med.strength})
-              </Text>
+        <View className="flex-[1.6] pr-2">
+          <Text className="text-xs font-bold text-slate-900" numberOfLines={1}>
+            {med.brandName}
+          </Text>
+          {med.strength ? (
+            <Text className="text-[10px] text-slate-700 mt-0.5" numberOfLines={1}>
+              {med.strength} • ৳{med.sellingPrice.toFixed(2)}
             </Text>
-            <Text className="text-xs text-slate-600 mt-0.5">
-              {med.genericName} • {med.dosageForm}
+          ) : (
+            <Text className="text-[10px] text-slate-700 mt-0.5" numberOfLines={1}>
+              ৳{med.sellingPrice.toFixed(2)}
             </Text>
-          </View>
+          )}
+        </View>
 
-          <Text
-            style={{ color: primaryColor }}
-            className="text-sm font-extrabold"
-          >
-            ৳{med.sellingPrice.toFixed(2)}
+        <View className="w-16 items-center justify-center">
+          <Text style={{ color: box.qtyColor }} className="text-xs font-extrabold">
+            {med.quantityAvailable}
           </Text>
         </View>
 
-        <View className="flex-row flex-wrap items-center mt-2 gap-1.5">
-          {shouldShowPharmacy && med.pharmacyName ? (
-            <View className="bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full flex-row items-center">
-              <Ionicons name="storefront-outline" size={10} color="#b45309" />
-              <Text className="text-[10px] font-bold text-amber-800 ml-1">
-                {med.pharmacyName}
-              </Text>
-            </View>
-          ) : null}
-
-          <View
-            style={{ backgroundColor: stockBg }}
-            className="px-2.5 py-0.5 rounded-full"
-          >
-            <Text style={{ color: stockColor }} className="text-[10px] font-bold">
-              {stockLabel}
-            </Text>
-          </View>
-
-          <View className="bg-slate-100 px-2.5 py-0.5 rounded-full">
-            <Text className="text-[10px] font-semibold text-slate-700">
-              {med.categoryName}
-            </Text>
-          </View>
-
-          <View className="bg-slate-100 px-2.5 py-0.5 rounded-full">
-            <Text className="text-[10px] font-medium text-slate-600">
-              {med.unitType}
-            </Text>
-          </View>
+        <View className="flex-[1.4] px-1 items-center">
+          <Text className="text-[11px] font-medium text-slate-800 text-center" numberOfLines={2}>
+            {locationOrPharmacy}
+          </Text>
         </View>
 
-        <View className="mt-2.5 pt-2.5 border-t border-slate-100 flex-row justify-between items-center">
-          <View className="flex-1 mr-2">
-            <Text className="text-[11px] text-slate-500" numberOfLines={1}>
-              📍 {med.shelfLocation}
-            </Text>
-            <Text className="text-[10px] text-slate-400 mt-0.5" numberOfLines={1}>
-              {[
-                med.batchNumber ? `Batch ${med.batchNumber}` : null,
-                med.expiryDate ? `Exp ${med.expiryDate}` : null,
-                med.barcode || null,
-              ]
-                .filter(Boolean)
-                .join(' • ') || 'No batch metadata'}
-            </Text>
-          </View>
-
-          {onQuickBill && (
-            <Pressable
-              onPress={() => onQuickBill(med)}
-              style={{ backgroundColor: primaryColor }}
-              className="px-3.5 py-2 rounded-xl"
-            >
-              <Text className="text-white text-xs font-bold">
-                {isCream ? 'Order' : 'Bill'}
-              </Text>
-            </Pressable>
-          )}
-        </View>
-      </View>
+        <Pressable
+          hitSlop={10}
+          onPress={() => setSelectedMed(med)}
+          className="w-12 items-center justify-center"
+        >
+          <Ionicons
+            name="information-circle-outline"
+            size={24}
+            color={box.iconColor}
+          />
+        </Pressable>
+      </Pressable>
     );
   };
 
   return (
-    <FlatList
-      data={trieResults}
-      keyExtractor={(item) => `${item.id}-${item.batchId}-${item.pharmacyId ?? ''}`}
-      renderItem={renderMedicineCard}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 24 }}
-      showsVerticalScrollIndicator={false}
-      refreshControl={
-        onRefresh ? (
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            tintColor={primaryColor}
-          />
-        ) : undefined
-      }
-      ListHeaderComponent={
-        <View>
-          {/* Header Row with Online/Offline Badge */}
-          <View className="flex-row items-center justify-between mb-3">
-            <View className="flex-1 mr-2">
-              <Text style={{ color: textPrimary }} className="text-lg font-bold">
-                Search Medicine
-              </Text>
-              <Text style={{ color: textSecondary }} className="text-[11px] mt-0.5">
+    <>
+      <FlatList
+        data={trieResults}
+        keyExtractor={(item) => `${item.id}-${item.batchId}-${item.pharmacyId ?? ''}`}
+        renderItem={renderMedicineRow}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 4, paddingBottom: 24 }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor={primaryColor}
+            />
+          ) : undefined
+        }
+        ListHeaderComponent={
+          <View>
+            {/* Status Row */}
+            <View className="flex-row items-center justify-between mb-2">
+              <Text style={{ color: textSecondary }} className="text-[11px] flex-1 mr-2">
                 {sourceLabel ||
                   (isOnline
                     ? 'Online • Instant Trie local index'
                     : 'Offline • Searching local SQLite cache')}
               </Text>
-            </View>
-
-            <View className="flex-row items-center">
               <View
                 style={{
                   backgroundColor: isOnline ? '#d1fae5' : '#fef3c7',
@@ -256,127 +232,253 @@ export function MedicineSearchView({
                 </Text>
               </View>
             </View>
-          </View>
 
-          {/* Trie Search Input */}
-          <View
-            style={{ borderColor: cardBorder, borderWidth: 1.2 }}
-            className="bg-white rounded-2xl px-3.5 py-2.5 flex-row items-center mb-2.5"
-          >
-            <Ionicons name="search-outline" size={18} color={primaryColor} />
-            <TextInput
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder={
-                shouldShowPharmacy
-                  ? 'Type medicine, generic, pharmacy, or barcode...'
-                  : 'Type brand, generic, strength, or barcode...'
-              }
-              placeholderTextColor="#94a3b8"
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="flex-1 ml-2.5 text-sm text-slate-900"
-            />
-            {searchQuery.length > 0 && (
-              <Pressable hitSlop={8} onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={18} color="#94a3b8" />
-              </Pressable>
-            )}
-          </View>
-
-          {/* Trie Autocomplete Suggestions while typing */}
-          {suggestions.length > 0 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              className="mb-2.5"
+            {/* Pill Search Bar matching wireframe */}
+            <View
+              style={{
+                backgroundColor: isCream ? '#fffaf3' : '#a7f3d0',
+                borderColor: cardBorder,
+                borderWidth: 1,
+              }}
+              className="rounded-full px-4 py-2 flex-row items-center mb-2.5"
             >
-              {suggestions.map((label) => (
-                <Pressable
-                  key={label}
-                  onPress={() => setSearchQuery(label)}
-                  style={{
-                    borderColor: cardBorder,
-                    borderWidth: 1,
-                  }}
-                  className="bg-white px-3 py-1.5 rounded-full mr-2 flex-row items-center"
-                >
-                  <Ionicons name="flash-outline" size={12} color={primaryColor} />
-                  <Text className="text-[11px] font-semibold text-slate-700 ml-1">
-                    {label}
-                  </Text>
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={
+                  shouldShowPharmacy
+                    ? 'Search medicine, pharmacy, or barcode...'
+                    : 'Search medicine name, generic, or barcode...'
+                }
+                placeholderTextColor={isCream ? '#9a6b3b' : '#065f46'}
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="flex-1 text-sm text-slate-900 py-1"
+              />
+              {searchQuery.length > 0 ? (
+                <Pressable hitSlop={8} onPress={() => setSearchQuery('')} className="mr-2">
+                  <Ionicons name="close-circle" size={18} color="#475569" />
                 </Pressable>
-              ))}
-            </ScrollView>
-          )}
+              ) : null}
+              <Ionicons name="search" size={19} color="#0f172a" />
+            </View>
 
-          {/* Category Filter Chips */}
-          {categories.length > 1 && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              className="mb-3"
-            >
-              {categories.map((cat) => {
-                const active = selectedCategory === cat;
-                return (
+            {/* Trie Autocomplete Suggestions while typing */}
+            {suggestions.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                className="mb-2"
+              >
+                {suggestions.map((label) => (
                   <Pressable
-                    key={cat}
-                    onPress={() => setSelectedCategory(cat)}
+                    key={label}
+                    onPress={() => setSearchQuery(label)}
                     style={{
-                      backgroundColor: active ? primaryColor : '#ffffff',
-                      borderColor: active ? primaryColor : cardBorder,
+                      borderColor: cardBorder,
                       borderWidth: 1,
                     }}
-                    className="px-3 py-1.5 rounded-full mr-2"
+                    className="bg-white px-3 py-1 rounded-full mr-2 flex-row items-center"
                   >
-                    <Text
-                      style={{ color: active ? '#ffffff' : '#334155' }}
-                      className="text-[11px] font-semibold"
-                    >
-                      {cat}
+                    <Ionicons name="flash-outline" size={12} color={primaryColor} />
+                    <Text className="text-[11px] font-semibold text-slate-700 ml-1">
+                      {label}
                     </Text>
                   </Pressable>
-                );
-              })}
-            </ScrollView>
-          )}
+                ))}
+              </ScrollView>
+            )}
 
-          {/* Result Count Summary */}
-          <View className="flex-row items-center justify-between mb-2.5">
-            <Text style={{ color: textSecondary }} className="text-xs font-semibold">
-              {searchQuery.trim()
-                ? `${trieResults.length} Trie ${trieResults.length === 1 ? 'match' : 'matches'} for "${searchQuery.trim()}"`
-                : `All Medicines (${trieResults.length} of ${medicineTrie.size})`}
+            {/* Category Filter Chips */}
+            {categories.length > 1 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                className="mb-2.5"
+              >
+                {categories.map((cat) => {
+                  const active = selectedCategory === cat;
+                  return (
+                    <Pressable
+                      key={cat}
+                      onPress={() => setSelectedCategory(cat)}
+                      style={{
+                        backgroundColor: active ? primaryColor : '#ffffff',
+                        borderColor: active ? primaryColor : cardBorder,
+                        borderWidth: 1,
+                      }}
+                      className="px-3 py-1 rounded-full mr-2"
+                    >
+                      <Text
+                        style={{ color: active ? '#ffffff' : '#334155' }}
+                        className="text-[11px] font-semibold"
+                      >
+                        {cat}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {/* Result Summary & Color Legend */}
+            <View className="flex-row items-center justify-between mb-2">
+              <Text style={{ color: textPrimary }} className="text-xs font-semibold">
+                {searchQuery.trim()
+                  ? `${trieResults.length} Trie ${trieResults.length === 1 ? 'match' : 'matches'}`
+                  : `All Medicines (${trieResults.length} of ${medicineTrie.size})`}
+              </Text>
+              <View className="flex-row items-center gap-2">
+                <View className="flex-row items-center">
+                  <View className="w-2.5 h-2.5 rounded-full bg-yellow-400 mr-1" />
+                  <Text style={{ color: textSecondary }} className="text-[10px]">
+                    ≤5
+                  </Text>
+                </View>
+                <View className="flex-row items-center">
+                  <View className="w-2.5 h-2.5 rounded-full bg-red-400 mr-1" />
+                  <Text style={{ color: textSecondary }} className="text-[10px]">
+                    0
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Green Table Header Bar matching wireframe */}
+            <View
+              style={{ backgroundColor: primaryColor }}
+              className="rounded-xl px-3.5 py-2.5 mb-2.5 flex-row items-center"
+            >
+              <Text className="flex-[1.6] text-[11px] font-bold text-slate-950">
+                Medicine name
+              </Text>
+              <Text className="w-16 text-[11px] font-bold text-slate-950 text-center">
+                Available quantity
+              </Text>
+              <Text className="flex-[1.4] text-[11px] font-bold text-slate-950 text-center">
+                {shouldShowPharmacy ? 'Pharmacy' : 'Shelf location'}
+              </Text>
+              <Text className="w-12 text-[11px] font-bold text-slate-950 text-center">
+                Update info
+              </Text>
+            </View>
+          </View>
+        }
+        ListEmptyComponent={
+          <View
+            style={{ borderColor: cardBorder, borderWidth: 1 }}
+            className="bg-white rounded-2xl p-6 items-center mt-2"
+          >
+            <Ionicons name="medkit-outline" size={38} color={primaryColor} />
+            <Text className="text-sm font-bold text-slate-900 mt-2.5">
+              No Matching Medicines
             </Text>
-            {selectedCategory !== 'All' && (
-              <Pressable onPress={() => setSelectedCategory('All')}>
-                <Text style={{ color: primaryColor }} className="text-xs font-bold">
-                  Reset Filter
-                </Text>
+            <Text className="text-xs text-slate-500 text-center mt-1">
+              {searchQuery.trim()
+                ? `No medicine prefix matches "${searchQuery.trim()}". Try brand name, generic, or barcode.`
+                : 'No medicines stored in local inventory yet.'}
+            </Text>
+          </View>
+        }
+      />
+
+      {/* Medicine Details & Update Info Modal */}
+      <Modal visible={Boolean(selectedMed)} transparent animationType="slide">
+        <View
+          style={{ backgroundColor: 'rgba(15, 23, 42, 0.45)' }}
+          className="flex-1 justify-end"
+        >
+          <View className="bg-white rounded-t-3xl p-5 max-h-[80%]">
+            <View className="flex-row justify-between items-center pb-3 border-b border-slate-100 mb-3">
+              <Text className="text-base font-bold text-slate-900">
+                Medicine Details
+              </Text>
+              <Pressable hitSlop={8} onPress={() => setSelectedMed(null)}>
+                <Ionicons name="close-circle" size={26} color="#64748b" />
               </Pressable>
+            </View>
+
+            {selectedMed && (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {[
+                  { label: 'Brand Name', value: selectedMed.brandName },
+                  { label: 'Generic Name', value: selectedMed.genericName },
+                  { label: 'Strength', value: selectedMed.strength || 'N/A' },
+                  { label: 'Dosage Form', value: selectedMed.dosageForm },
+                  { label: 'Category', value: selectedMed.categoryName },
+                  ...(shouldShowPharmacy && selectedMed.pharmacyName
+                    ? [{ label: 'Pharmacy', value: selectedMed.pharmacyName }]
+                    : []),
+                  {
+                    label: 'Available Quantity',
+                    value: String(selectedMed.quantityAvailable),
+                  },
+                  { label: 'Shelf Location', value: selectedMed.shelfLocation || 'Not assigned' },
+                  {
+                    label: 'Selling Price',
+                    value: `৳${selectedMed.sellingPrice.toFixed(2)}`,
+                  },
+                  { label: 'Batch Number', value: selectedMed.batchNumber || 'N/A' },
+                  { label: 'Expiry Date', value: selectedMed.expiryDate || 'N/A' },
+                  { label: 'Barcode', value: selectedMed.barcode || 'N/A' },
+                ].map((row) => (
+                  <View
+                    key={row.label}
+                    className="py-2 border-b border-slate-100 flex-row justify-between items-center"
+                  >
+                    <Text className="text-xs text-slate-500">{row.label}</Text>
+                    <Text className="text-xs font-bold text-slate-900 max-w-[60%] text-right">
+                      {row.value}
+                    </Text>
+                  </View>
+                ))}
+
+                <View className="flex-row mt-4 gap-2">
+                  {!shouldShowPharmacy && (
+                    <Pressable
+                      onPress={() => {
+                        const target = selectedMed;
+                        setSelectedMed(null);
+                        router.push({
+                          pathname: '/inventory/update',
+                          params: {
+                            medId: target.id,
+                            batchId: target.batchId,
+                          },
+                        } as any);
+                      }}
+                      style={{ backgroundColor: '#0f172a' }}
+                      className="flex-1 py-3 rounded-xl items-center"
+                    >
+                      <Text className="text-white text-xs font-bold">
+                        Update Stock / Info
+                      </Text>
+                    </Pressable>
+                  )}
+
+                  {onQuickBill && (
+                    <Pressable
+                      onPress={() => {
+                        const target = selectedMed;
+                        setSelectedMed(null);
+                        onQuickBill(target);
+                      }}
+                      style={{ backgroundColor: primaryColor }}
+                      className="flex-1 py-3 rounded-xl items-center"
+                    >
+                      <Text className="text-white text-xs font-bold">
+                        {isCream ? 'Order Medicine' : 'Generate Bill'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              </ScrollView>
             )}
           </View>
         </View>
-      }
-      ListEmptyComponent={
-        <View
-          style={{ borderColor: cardBorder, borderWidth: 1 }}
-          className="bg-white rounded-2xl p-6 items-center mt-2"
-        >
-          <Ionicons name="medkit-outline" size={38} color={primaryColor} />
-          <Text className="text-sm font-bold text-slate-900 mt-2.5">
-            No Matching Medicines
-          </Text>
-          <Text className="text-xs text-slate-500 text-center mt-1">
-            {searchQuery.trim()
-              ? `No medicine prefix matches "${searchQuery.trim()}". Try brand name, generic, or barcode.`
-              : 'No medicines stored in local inventory yet.'}
-          </Text>
-        </View>
-      }
-    />
+      </Modal>
+    </>
   );
 }

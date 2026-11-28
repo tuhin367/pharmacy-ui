@@ -35,6 +35,7 @@ export interface MedicineWithStock {
   id: string;
   serverId?: number | null;
   batchId: string;
+  batchServerId?: number | null;
   pharmacyId?: string;
   pharmacyName?: string;
   brandName: string;

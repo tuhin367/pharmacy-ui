@@ -75,6 +75,10 @@ export function MintRoleDashboard({
       router.push('/inventory/update' as any);
       return;
     }
+    if (key === 'bill_manual') {
+      router.push('/bills/generate' as any);
+      return;
+    }
     setActiveModal(key);
   };
 
@@ -100,8 +104,10 @@ export function MintRoleDashboard({
         onClearCache={clearCachedData}
         recentBills={recentBills}
         onQuickBill={(med) => {
-          setPreselectedMed(med);
-          setActiveModal('bill_manual');
+          router.push({
+            pathname: '/bills/generate',
+            params: { medId: med.id, batchId: med.batchId },
+          } as any);
         }}
       >
         <View>

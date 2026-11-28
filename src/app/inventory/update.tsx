@@ -11,7 +11,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/core/auth/authContext';
@@ -33,6 +33,7 @@ function getTodayIsoDate(): string {
 
 export default function InventoryUpdateScreen() {
   const { session } = useAuth();
+  const params = useLocalSearchParams<{ medId?: string; batchId?: string }>();
   const [darkAccent, setDarkAccent] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
 
@@ -82,7 +83,34 @@ export default function InventoryUpdateScreen() {
 
     // Medicine search strictly uses local SQLite cache (no API calls)
     getSqliteMedicineCacheForInput(pharmacyId).then((list) => {
-      if (active) setCatalogMeds(list);
+      if (!active) return;
+      setCatalogMeds(list);
+      if (params.medId || params.batchId) {
+        const preselected = list.find(
+          (m) =>
+            (params.batchId && m.batchId === params.batchId) ||
+            (params.medId && m.id === params.medId)
+        );
+        if (preselected) {
+          setSelectedMedId(preselected.id);
+          setSelectedMedServerId(preselected.serverId ?? null);
+          setMedicineName(preselected.brandName);
+          setMedDropdownDismissed(true);
+          setShelfLocation(resolveShelfForMedicine(preselected));
+          if (preselected.sellingPrice > 0) {
+            setSellingPrice(String(preselected.sellingPrice));
+          }
+          if (preselected.purchasePrice && preselected.purchasePrice > 0) {
+            setPurchasePrice(String(preselected.purchasePrice));
+          }
+          if (preselected.batchNumber) {
+            setBatchNumber(preselected.batchNumber);
+          }
+          if (preselected.expiryDate) {
+            setExpiryDate(preselected.expiryDate);
+          }
+        }
+      }
     });
 
     getLocalSuppliers(pharmacyId || undefined).then((list) => {
@@ -100,7 +128,7 @@ export default function InventoryUpdateScreen() {
     return () => {
       active = false;
     };
-  }, [session?.pharmacyId]);
+  }, [session?.pharmacyId, params.medId, params.batchId]);
 
   const medicineTrie = useMemo(() => new MedicineTrie(catalogMeds), [catalogMeds]);
 
