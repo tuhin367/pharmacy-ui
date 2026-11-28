@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
+import { router } from 'expo-router';
 import { useAuth } from '@/core/auth/authContext';
 import { usePharmacyData } from '../hooks/usePharmacyData';
 import { DashboardShell } from './DashboardShell';
@@ -53,6 +54,10 @@ export function MintRoleDashboard({
     }
     if (key === 'order_list') {
       setActiveTab('cart');
+      return;
+    }
+    if (key === 'suppliers') {
+      router.push('/suppliers' as any);
       return;
     }
     setActiveModal(key);

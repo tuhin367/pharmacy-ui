@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { items, syncMeta } from '../db/schema';
 import { apiClient, API_URL } from '../api/apiClient';
+import { syncPendingSuppliers } from '@/features/suppliers/supplierService';
 
 export type SyncState = 'IDLE' | 'SYNCING' | 'SUCCESS' | 'ERROR' | 'OFFLINE';
 type SyncListener = (state: SyncState, message?: string) => void;
@@ -256,8 +257,9 @@ export const syncEngine = {
 
     setSyncState('SYNCING');
     try {
-      // 0. Auto-sync any offline pending account registration first
+      // 0. Auto-sync any offline pending account registration & queued suppliers first
       await syncEngine.syncPendingRegistration();
+      await syncPendingSuppliers();
 
       // 1. PUSH: Fetch local pending rows
       const pending = await db
