@@ -11,6 +11,9 @@ import {
   pharmacyWorker,
   user,
   dealer,
+  purchase,
+  purchaseItem,
+  syncQueue,
   syncMeta,
 } from '@/core/db/schema';
 import { apiClient } from '@/core/api/apiClient';
@@ -29,6 +32,43 @@ export interface MedicineLoadResult {
 }
 
 const DEMO_PURGE_KEY = 'demo_cache_purged_v1';
+const INVENTORY_EXTRA_META_KEY = 'inventory_extra_meta';
+
+interface InventoryExtraMeta {
+  shelfLocation?: string;
+  sellingDiscount?: number;
+  supplierName?: string;
+}
+
+async function loadInventoryExtraMeta(): Promise<Record<string, InventoryExtraMeta>> {
+  try {
+    const rows = await db
+      .select()
+      .from(syncMeta)
+      .where(eq(syncMeta.key, INVENTORY_EXTRA_META_KEY));
+    if (rows[0]?.value) {
+      return JSON.parse(rows[0].value);
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return {};
+}
+
+async function saveInventoryExtraMeta(
+  map: Record<string, InventoryExtraMeta>
+): Promise<void> {
+  await db
+    .insert(syncMeta)
+    .values({
+      key: INVENTORY_EXTRA_META_KEY,
+      value: JSON.stringify(map),
+    })
+    .onConflictDoUpdate({
+      target: syncMeta.key,
+      set: { value: JSON.stringify(map) },
+    });
+}
 const LEGACY_DEMO_MED_NAMES = [
   'Napa Extra',
   'Seclo 20',
@@ -138,6 +178,7 @@ export async function clearLocalCacheData(): Promise<void> {
   await db.delete(pharmacyWorker).where(eq(pharmacyWorker.syncStatus, 'SYNCED'));
   await db.delete(user).where(eq(user.syncStatus, 'SYNCED'));
   await db.delete(syncMeta).where(eq(syncMeta.key, 'last_synced_at'));
+  await db.delete(syncMeta).where(eq(syncMeta.key, INVENTORY_EXTRA_META_KEY));
 }
 
 async function getSessionPharmacyMap(): Promise<Map<string, string>> {
@@ -178,7 +219,7 @@ export async function getLocalMedicines(
     return [];
   }
 
-  const [allMeds, allBatches, allStock, allCats, allPharmacies, sessionPharmacies] =
+  const [allMeds, allBatches, allStock, allCats, allPharmacies, sessionPharmacies, extraMeta] =
     await Promise.all([
       db.select().from(meds),
       db.select().from(medBatch),
@@ -186,6 +227,7 @@ export async function getLocalMedicines(
       db.select().from(medsCategory),
       db.select().from(pharmacy),
       getSessionPharmacyMap(),
+      loadInventoryExtraMeta(),
     ]);
 
   const medsById = new Map(
@@ -219,8 +261,10 @@ export async function getLocalMedicines(
       pharmacyNameById.get(batch.pharmacyId) ||
       (batch.pharmacyId ? `Pharmacy #${batch.pharmacyId}` : 'Pharmacy');
 
+    const extra = extraMeta[batch.id];
     return {
       id: med.id,
+      serverId: med.serverId,
       batchId: batch.id,
       pharmacyId: batch.pharmacyId,
       pharmacyName: resolvedPharmacyName,
@@ -233,8 +277,73 @@ export async function getLocalMedicines(
       batchNumber: batch.batchNumber,
       expiryDate: batch.expiryDate,
       sellingPrice: batch.sellingPrice,
+      sellingDiscount: extra?.sellingDiscount ?? 0,
+      purchasePrice: batch.purchasePrice,
       quantityAvailable: st ? st.quantityAvailable : 0,
-      shelfLocation: 'Not assigned',
+      shelfLocation: extra?.shelfLocation || 'Not assigned',
+      categoryName: cat?.categoryName || 'General',
+    };
+  });
+}
+
+/**
+ * Reads medicines strictly from local SQLite cache for the Inventory Update
+ * "Medicine name" search input (never calls any remote API).
+ * Prefers batches belonging to `pharmacyId` so shelf numbers match the active store,
+ * and falls back to any cached `meds` rows without a shelf number.
+ */
+export async function getSqliteMedicineCacheForInput(
+  pharmacyId: string = ''
+): Promise<MedicineWithStock[]> {
+  await purgeLegacyDemoCacheOnce();
+
+  const [allMeds, allBatches, allStock, allCats, extraMeta] = await Promise.all([
+    db.select().from(meds),
+    db.select().from(medBatch),
+    db.select().from(stock),
+    db.select().from(medsCategory),
+    loadInventoryExtraMeta(),
+  ]);
+
+  const activeMeds = allMeds.filter((m) => !m.deletedAt);
+  const catsById = new Map(allCats.map((c) => [c.id, c]));
+  const stockByBatchId = new Map(allStock.map((s) => [s.batchId, s]));
+  const targetPharmacyId = pharmacyId.trim();
+
+  return activeMeds.map((med) => {
+    const pharmacyBatches = allBatches.filter(
+      (b) => !b.deletedAt && b.medId === med.id && (!targetPharmacyId || b.pharmacyId === targetPharmacyId)
+    );
+    const preferredBatch =
+      pharmacyBatches.find((b) => {
+        const shelf = extraMeta[b.id]?.shelfLocation?.trim();
+        return Boolean(shelf && shelf !== 'Not assigned');
+      }) || pharmacyBatches[0];
+
+    const extra = preferredBatch ? extraMeta[preferredBatch.id] : undefined;
+    const rawShelf = extra?.shelfLocation?.trim() || '';
+    const shelfLocation = rawShelf && rawShelf !== 'Not assigned' ? rawShelf : '';
+    const st = preferredBatch ? stockByBatchId.get(preferredBatch.id) : undefined;
+    const cat = catsById.get(med.categoryId);
+
+    return {
+      id: med.id,
+      serverId: med.serverId,
+      batchId: preferredBatch?.id || `med-${med.id}`,
+      pharmacyId: preferredBatch?.pharmacyId || targetPharmacyId,
+      brandName: med.brandName,
+      genericName: med.genericName,
+      strength: med.strength,
+      dosageForm: med.dosageForm,
+      barcode: med.barcode,
+      unitType: med.unitType,
+      batchNumber: preferredBatch?.batchNumber || '',
+      expiryDate: preferredBatch?.expiryDate || '',
+      sellingPrice: preferredBatch?.sellingPrice ?? 0,
+      sellingDiscount: extra?.sellingDiscount ?? 0,
+      purchasePrice: preferredBatch?.purchasePrice ?? 0,
+      quantityAvailable: st ? st.quantityAvailable : 0,
+      shelfLocation,
       categoryName: cat?.categoryName || 'General',
     };
   });
@@ -524,7 +633,7 @@ export async function fetchMedicinesOfflineFirst(
     }
   }
 
-  const local = await getLocalMedicines(scope);
+    const local = await getLocalMedicines(scope);
   return {
     medicines: local,
     isOnline,
@@ -537,4 +646,379 @@ export async function fetchMedicinesOfflineFirst(
         ? 'Online • Your pharmacy (local)'
         : 'Offline • Your pharmacy (local)',
   };
+}
+
+export interface UpdateInventoryInput {
+  pharmacyId?: string;
+  workerId?: string;
+  medId?: string;
+  medServerId?: number | null;
+  medicineName: string;
+  genericName?: string;
+  strength?: string;
+  dosageForm?: string;
+  supplierId?: number | null;
+  supplierName: string;
+  batchNumber: string;
+  quantity: number;
+  expiryDate: string;
+  manufacturingDate?: string;
+  purchaseDate: string;
+  purchasePrice: number;
+  sellingPrice: number;
+  sellingDiscount: number;
+  shelfLocation?: string;
+  invoiceNumber?: string;
+  paymentStatus?: string;
+  notes?: string;
+}
+
+function buildInventoryUpdatePayload(input: UpdateInventoryInput): Record<string, any> {
+  const payload: Record<string, any> = {
+    medicine_name: input.medicineName.trim(),
+    supplier_name: input.supplierName.trim(),
+    batch_number: input.batchNumber.trim(),
+    quantity: Number(input.quantity),
+    expiry_date: input.expiryDate.trim(),
+    purchase_date: input.purchaseDate.trim(),
+    purchase_price: Number(input.purchasePrice),
+    selling_price: Number(input.sellingPrice),
+    selling_discount: Number(input.sellingDiscount || 0),
+    payment_status: input.paymentStatus?.trim() || 'Paid',
+  };
+
+  if (input.pharmacyId && !Number.isNaN(Number(input.pharmacyId))) {
+    payload.pharmacy_id = Number(input.pharmacyId);
+  }
+  if (input.workerId && !Number.isNaN(Number(input.workerId))) {
+    payload.worker_id = Number(input.workerId);
+  }
+  if (input.medServerId != null && !Number.isNaN(Number(input.medServerId))) {
+    payload.med_id = Number(input.medServerId);
+  } else if (input.medId && !Number.isNaN(Number(input.medId))) {
+    payload.med_id = Number(input.medId);
+  }
+  if (input.supplierId != null && !Number.isNaN(Number(input.supplierId))) {
+    payload.supplier_id = Number(input.supplierId);
+  }
+  if (input.manufacturingDate?.trim()) {
+    payload.manufacturing_date = input.manufacturingDate.trim();
+  }
+  if (input.invoiceNumber?.trim()) {
+    payload.invoice_number = input.invoiceNumber.trim();
+  }
+
+  const noteParts = [
+    input.shelfLocation?.trim() ? `Shelf: ${input.shelfLocation.trim()}` : null,
+    input.notes?.trim() || null,
+  ].filter(Boolean);
+  if (noteParts.length > 0) {
+    payload.notes = noteParts.join(' • ');
+  }
+
+  return payload;
+}
+
+async function persistInventoryUpdateLocally(
+  input: UpdateInventoryInput,
+  syncStatus: 'SYNCED' | 'PENDING',
+  serverData?: any
+): Promise<{ medId: string; batchId: string; purchaseId: string }> {
+  const now = Date.now();
+  const activePharmacyId = input.pharmacyId?.trim() || 'LOCAL_PHARMACY';
+  const activeWorkerId = input.workerId?.trim() || 'LOCAL_WORKER';
+
+  // Ensure a category exists
+  const existingCats = await db.select().from(medsCategory);
+  let categoryId = existingCats[0]?.id;
+  if (!categoryId) {
+    categoryId = Crypto.randomUUID();
+    await db.insert(medsCategory).values({
+      id: categoryId,
+      categoryName: 'General',
+      description: 'General medicine category',
+      updatedAt: now,
+      syncStatus,
+    });
+  }
+
+  // Match or create Meds row
+  const allMeds = await db.select().from(meds);
+  const cleanName = input.medicineName.trim().toLowerCase();
+  const existingMed = allMeds.find(
+    (m) =>
+      !m.deletedAt &&
+      ((input.medId && m.id === input.medId) || m.brandName.trim().toLowerCase() === cleanName)
+  );
+
+  const serverMedId =
+    serverData?.med_id != null
+      ? Number(serverData.med_id)
+      : input.medServerId ?? existingMed?.serverId ?? null;
+  const medId = existingMed?.id || input.medId || Crypto.randomUUID();
+
+  if (existingMed) {
+    await db
+      .update(meds)
+      .set({
+        serverId: serverMedId,
+        updatedAt: now,
+        syncStatus,
+      })
+      .where(eq(meds.id, medId));
+  } else {
+    await db.insert(meds).values({
+      id: medId,
+      serverId: serverMedId,
+      categoryId,
+      brandName: input.medicineName.trim(),
+      genericName: input.genericName?.trim() || input.medicineName.trim(),
+      strength: input.strength?.trim() || '',
+      dosageForm: input.dosageForm?.trim() || 'Tablet',
+      unitType: 'Strip',
+      createdAt: now,
+      updatedAt: now,
+      syncStatus,
+    });
+  }
+
+  // Upsert Med_Batch matching (pharmacyId, medId, batchNumber)
+  const allBatches = await db.select().from(medBatch);
+  const cleanBatchNum = input.batchNumber.trim().toLowerCase();
+  const existingBatch = allBatches.find(
+    (b) =>
+      !b.deletedAt &&
+      b.pharmacyId === activePharmacyId &&
+      b.medId === medId &&
+      b.batchNumber.trim().toLowerCase() === cleanBatchNum
+  );
+
+  const serverBatchId =
+    serverData?.batch_id != null
+      ? Number(serverData.batch_id)
+      : existingBatch?.serverId ?? null;
+  const batchId = existingBatch?.id || Crypto.randomUUID();
+
+  if (existingBatch) {
+    await db
+      .update(medBatch)
+      .set({
+        serverId: serverBatchId,
+        manufacturingDate: input.manufacturingDate?.trim() || existingBatch.manufacturingDate,
+        expiryDate: input.expiryDate.trim(),
+        purchasePrice: Number(input.purchasePrice),
+        sellingPrice: Number(input.sellingPrice),
+        updatedAt: now,
+        syncStatus,
+      })
+      .where(eq(medBatch.id, batchId));
+  } else {
+    await db.insert(medBatch).values({
+      id: batchId,
+      serverId: serverBatchId,
+      pharmacyId: activePharmacyId,
+      medId,
+      batchNumber: input.batchNumber.trim(),
+      manufacturingDate: input.manufacturingDate?.trim() || null,
+      expiryDate: input.expiryDate.trim(),
+      purchasePrice: Number(input.purchasePrice),
+      sellingPrice: Number(input.sellingPrice),
+      createdAt: now,
+      updatedAt: now,
+      syncStatus,
+    });
+  }
+
+  // Increment Stock.quantity_available
+  const existingStock = await db.select().from(stock).where(eq(stock.batchId, batchId));
+  if (existingStock[0]) {
+    await db
+      .update(stock)
+      .set({
+        quantityAvailable: existingStock[0].quantityAvailable + Number(input.quantity),
+        lastUpdated: now,
+        updatedAt: now,
+        syncStatus,
+      })
+      .where(eq(stock.batchId, batchId));
+  } else {
+    await db.insert(stock).values({
+      id: Crypto.randomUUID(),
+      batchId,
+      quantityAvailable: Number(input.quantity),
+      lastUpdated: now,
+      updatedAt: now,
+      syncStatus,
+    });
+  }
+
+  // Record Purchase + Purchase_Item locally
+  const allDealers = await db.select().from(dealer);
+  const matchedDealer = allDealers.find(
+    (d) =>
+      (input.supplierId != null && d.serverId === input.supplierId) ||
+      d.companyName.trim().toLowerCase() === input.supplierName.trim().toLowerCase()
+  );
+  const dealerId = matchedDealer?.id || (input.supplierId != null ? `sup-${input.supplierId}` : input.supplierName.trim());
+
+  const purchaseId = Crypto.randomUUID();
+  const purchaseTs = Date.parse(input.purchaseDate) || now;
+  const totalAmount = Number(input.quantity) * Number(input.purchasePrice);
+
+  await db.insert(purchase).values({
+    id: purchaseId,
+    pharmacyId: activePharmacyId,
+    dealerId,
+    workerId: activeWorkerId,
+    invoiceNumber: input.invoiceNumber?.trim() || `INV-${now.toString().slice(-6)}`,
+    purchaseDate: purchaseTs,
+    totalAmount,
+    paymentStatus: input.paymentStatus?.trim() || 'Paid',
+    notes: input.notes?.trim() || null,
+    updatedAt: now,
+    syncStatus,
+  });
+
+  await db.insert(purchaseItem).values({
+    id: Crypto.randomUUID(),
+    purchaseId,
+    medId,
+    batchId,
+    quantity: Number(input.quantity),
+    unitPurchasePrice: Number(input.purchasePrice),
+    subtotal: totalAmount,
+    updatedAt: now,
+    syncStatus,
+  });
+
+  // Save shelf location & selling discount metadata locally
+  const extraMap = await loadInventoryExtraMeta();
+  extraMap[batchId] = {
+    shelfLocation: input.shelfLocation?.trim() || extraMap[batchId]?.shelfLocation || 'Not assigned',
+    sellingDiscount: Number(input.sellingDiscount || 0),
+    supplierName: input.supplierName.trim(),
+  };
+  await saveInventoryExtraMeta(extraMap);
+
+  return { medId, batchId, purchaseId };
+}
+
+/**
+ * Updates medicine inventory stock via `POST /api/inventory/update` when online,
+ * or saves locally and queues into `syncQueue` when offline / server unreachable.
+ */
+export async function updateInventoryStock(input: UpdateInventoryInput): Promise<{
+  success: boolean;
+  synced: boolean;
+  message: string;
+}> {
+  const payload = buildInventoryUpdatePayload(input);
+  const netState = await NetInfo.fetch();
+  const isOnline = Boolean(netState.isConnected && netState.isInternetReachable !== false);
+
+  if (isOnline) {
+    try {
+      const res = await apiClient.post('/api/inventory/update', payload, { timeout: 6000 });
+      await persistInventoryUpdateLocally(input, 'SYNCED', res.data?.data);
+      return {
+        success: true,
+        synced: true,
+        message: res.data?.message || 'Inventory stock updated successfully.',
+      };
+    } catch (err: any) {
+      if (!err?.isNetworkError) {
+        return {
+          success: false,
+          synced: false,
+          message: err.message || 'Validation or inventory update error.',
+        };
+      }
+      // Fall through to offline queueing when network/server is unreachable
+    }
+  }
+
+  const { medId, batchId, purchaseId } = await persistInventoryUpdateLocally(input, 'PENDING');
+  await db.insert(syncQueue).values({
+    id: Crypto.randomUUID(),
+    entityType: 'INVENTORY_UPDATE',
+    entityId: batchId,
+    action: 'INSERT',
+    payloadJson: JSON.stringify({
+      payload,
+      medId,
+      batchId,
+      purchaseId,
+    }),
+    retryCount: 0,
+    createdAt: Date.now(),
+  });
+
+  return {
+    success: true,
+    synced: false,
+    message: 'Saved offline. Inventory update will sync automatically when internet returns.',
+  };
+}
+
+/**
+ * Pushes offline-queued inventory updates to `POST /api/inventory/update`.
+ */
+export async function syncPendingInventoryUpdates(): Promise<void> {
+  const queued = await db
+    .select()
+    .from(syncQueue)
+    .where(eq(syncQueue.entityType, 'INVENTORY_UPDATE'));
+
+  for (const job of queued) {
+    try {
+      const parsed = JSON.parse(job.payloadJson);
+      const { payload, medId, batchId, purchaseId } = parsed;
+      await apiClient.post('/api/inventory/update', payload, { timeout: 6000 });
+
+      const now = Date.now();
+      if (medId) {
+        await db.update(meds).set({ syncStatus: 'SYNCED', updatedAt: now }).where(eq(meds.id, medId));
+      }
+      if (batchId) {
+        await db
+          .update(medBatch)
+          .set({ syncStatus: 'SYNCED', updatedAt: now })
+          .where(eq(medBatch.id, batchId));
+        await db
+          .update(stock)
+          .set({ syncStatus: 'SYNCED', updatedAt: now })
+          .where(eq(stock.batchId, batchId));
+      }
+      if (purchaseId) {
+        await db
+          .update(purchase)
+          .set({ syncStatus: 'SYNCED', updatedAt: now })
+          .where(eq(purchase.id, purchaseId));
+        await db
+          .update(purchaseItem)
+          .set({ syncStatus: 'SYNCED', updatedAt: now })
+          .where(eq(purchaseItem.purchaseId, purchaseId));
+      }
+
+      await db.delete(syncQueue).where(eq(syncQueue.id, job.id));
+    } catch (err: any) {
+      if (err?.isNetworkError) {
+        await db
+          .update(syncQueue)
+          .set({
+            retryCount: job.retryCount + 1,
+            lastError: err.message || 'Network unavailable',
+          })
+          .where(eq(syncQueue.id, job.id));
+      } else {
+        if (job.entityId) {
+          await db
+            .update(medBatch)
+            .set({ syncStatus: 'FAILED', updatedAt: Date.now() })
+            .where(eq(medBatch.id, job.entityId));
+        }
+        await db.delete(syncQueue).where(eq(syncQueue.id, job.id));
+      }
+    }
+  }
 }

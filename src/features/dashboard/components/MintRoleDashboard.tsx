@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useAuth } from '@/core/auth/authContext';
 import { usePharmacyData } from '../hooks/usePharmacyData';
 import { DashboardShell } from './DashboardShell';
@@ -44,6 +44,12 @@ export function MintRoleDashboard({
     updateWorkerDesignation,
   } = usePharmacyData(storeId, workerId, normalizedRole);
 
+  useFocusEffect(
+    useCallback(() => {
+      refreshData();
+    }, [refreshData])
+  );
+
   const [activeTab, setActiveTab] = useState<DashboardTab>('home');
   const [activeModal, setActiveModal] = useState<
     DashboardActionKey | 'notifications' | null
@@ -63,6 +69,10 @@ export function MintRoleDashboard({
     }
     if (key === 'suppliers') {
       router.push('/suppliers' as any);
+      return;
+    }
+    if (key === 'entry_manual') {
+      router.push('/inventory/update' as any);
       return;
     }
     setActiveModal(key);

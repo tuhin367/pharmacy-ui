@@ -33,6 +33,7 @@ export interface DashboardTileItem {
 
 export interface MedicineWithStock {
   id: string;
+  serverId?: number | null;
   batchId: string;
   pharmacyId?: string;
   pharmacyName?: string;
@@ -45,6 +46,8 @@ export interface MedicineWithStock {
   batchNumber: string;
   expiryDate: string;
   sellingPrice: number;
+  sellingDiscount?: number;
+  purchasePrice?: number;
   quantityAvailable: number;
   shelfLocation: string;
   categoryName: string;
