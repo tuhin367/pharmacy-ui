@@ -8,6 +8,7 @@ import { DashboardTile } from './DashboardTile';
 import { PharmacyFeatureModals } from './PharmacyFeatureModals';
 import {
   DashboardActionKey,
+  DashboardRole,
   DashboardTab,
   DashboardTileItem,
   MedicineWithStock,
@@ -25,19 +26,23 @@ export function MintRoleDashboard({
   tiles,
 }: MintRoleDashboardProps) {
   const { session } = useAuth();
-  const storeId = session?.pharmacyId || 'STORE-DEMO-01';
-  const workerId = session?.workerId || 'WORKER-01';
+  const storeId = session?.pharmacyId || '';
+  const workerId = session?.workerId || '';
+  const normalizedRole = roleLabel.toLowerCase() as DashboardRole;
 
   const {
     medicineList,
+    medicineSourceLabel,
     recentBills,
     staffList,
     categories,
     pharmacies,
+    refreshData,
+    clearCachedData,
     createPosBill,
     addManualMedicine,
     updateWorkerDesignation,
-  } = usePharmacyData(storeId, workerId);
+  } = usePharmacyData(storeId, workerId, normalizedRole);
 
   const [activeTab, setActiveTab] = useState<DashboardTab>('home');
   const [activeModal, setActiveModal] = useState<
@@ -80,6 +85,9 @@ export function MintRoleDashboard({
         onTabChange={setActiveTab}
         onBellPress={() => setActiveModal('notifications')}
         medicineList={medicineList}
+        medicineSourceLabel={medicineSourceLabel}
+        onRefreshMedicines={refreshData}
+        onClearCache={clearCachedData}
         recentBills={recentBills}
         onQuickBill={(med) => {
           setPreselectedMed(med);

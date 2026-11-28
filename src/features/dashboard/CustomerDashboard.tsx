@@ -27,18 +27,21 @@ const CATEGORIES_TILE: DashboardTileItem = {
 
 export function CustomerDashboard() {
   const { session } = useAuth();
-  const storeId = session?.pharmacyId || 'STORE-DEMO-01';
+  const storeId = session?.pharmacyId || '';
 
   const {
     medicineList,
+    medicineSourceLabel,
     recentBills,
     staffList,
     categories,
     pharmacies,
+    refreshData,
+    clearCachedData,
     createPosBill,
     addManualMedicine,
     updateWorkerDesignation,
-  } = usePharmacyData(storeId, 'CUSTOMER');
+  } = usePharmacyData(storeId, 'CUSTOMER', 'customer');
 
   const [activeTab, setActiveTab] = useState<DashboardTab>('home');
   const [activeModal, setActiveModal] = useState<
@@ -69,6 +72,9 @@ export function CustomerDashboard() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         medicineList={medicineList}
+        medicineSourceLabel={medicineSourceLabel}
+        onRefreshMedicines={refreshData}
+        onClearCache={clearCachedData}
         recentBills={recentBills}
         onQuickBill={(med) => {
           setPreselectedMed(med);
@@ -117,28 +123,35 @@ export function CustomerDashboard() {
             </Pressable>
           </View>
 
-          {medicineList.slice(0, 3).map((med) => (
-            <Pressable
-              key={med.id}
-              onPress={() => {
-                setPreselectedMed(med);
-                setActiveModal('bill_manual');
-              }}
-              className="py-2 border-b border-amber-100 flex-row justify-between items-center"
-            >
-              <View>
-                <Text className="text-xs font-bold text-slate-800">
-                  {med.brandName} ({med.strength})
+          {medicineList.length === 0 ? (
+            <Text className="text-xs text-slate-500 py-4 text-center">
+              No medicines available in local inventory yet.
+            </Text>
+          ) : (
+            medicineList.slice(0, 3).map((med) => (
+              <Pressable
+                key={`${med.id}-${med.batchId}`}
+                onPress={() => {
+                  setPreselectedMed(med);
+                  setActiveModal('bill_manual');
+                }}
+                className="py-2 border-b border-amber-100 flex-row justify-between items-center"
+              >
+                <View className="flex-1 mr-2">
+                  <Text className="text-xs font-bold text-slate-800">
+                    {med.brandName} ({med.strength})
+                  </Text>
+                  <Text className="text-[11px] text-slate-500">
+                    {med.genericName} • {med.dosageForm}
+                    {med.pharmacyName ? ` • ${med.pharmacyName}` : ''}
+                  </Text>
+                </View>
+                <Text className="text-xs font-bold text-amber-700">
+                  ৳{med.sellingPrice.toFixed(2)}
                 </Text>
-                <Text className="text-[11px] text-slate-500">
-                  {med.genericName} • {med.dosageForm}
-                </Text>
-              </View>
-              <Text className="text-xs font-bold text-amber-700">
-                ৳{med.sellingPrice.toFixed(2)}
-              </Text>
-            </Pressable>
-          ))}
+              </Pressable>
+            ))
+          )}
         </View>
       </DashboardShell>
 

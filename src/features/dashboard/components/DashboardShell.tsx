@@ -5,14 +5,15 @@ import {
   Pressable,
   ScrollView,
   Image,
-  TextInput,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '@/core/auth/authContext';
 import { syncEngine, SyncState } from '@/core/sync/syncEngine';
 import { DASHBOARD_IMAGES } from '../dashboardAssets';
+import { MedicineSearchView } from '@/features/medicines/components/MedicineSearchView';
 import {
   DashboardTab,
   DashboardThemeVariant,
@@ -28,6 +29,9 @@ interface DashboardShellProps {
   onTabChange: (tab: DashboardTab) => void;
   onBellPress?: () => void;
   medicineList: MedicineWithStock[];
+  medicineSourceLabel?: string;
+  onRefreshMedicines?: () => Promise<void> | void;
+  onClearCache?: () => Promise<void> | void;
   recentBills: any[];
   onQuickBill?: (med: MedicineWithStock) => void;
   children: React.ReactNode;
@@ -42,13 +46,15 @@ export function DashboardShell({
   onTabChange,
   onBellPress,
   medicineList,
+  medicineSourceLabel,
+  onRefreshMedicines,
+  onClearCache,
   recentBills,
   onQuickBill,
   children,
 }: DashboardShellProps) {
   const { session, logout } = useAuth();
   const [darkAccent, setDarkAccent] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const [syncState, setSyncState] = useState<SyncState>(syncEngine.getState());
 
   React.useEffect(() => {
@@ -77,16 +83,7 @@ export function DashboardShell({
   const textPrimary = darkAccent ? '#f8fafc' : '#0f172a';
   const textSecondary = darkAccent ? '#cbd5e1' : '#475569';
 
-  const displayName = session?.fullName || 'Juniad Ahamad Santo';
-  const filteredMeds = medicineList.filter((m) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      m.brandName.toLowerCase().includes(q) ||
-      m.genericName.toLowerCase().includes(q) ||
-      m.categoryName.toLowerCase().includes(q)
-    );
-  });
+  const displayName = session?.fullName || 'Account';
 
   return (
     <SafeAreaView
@@ -161,132 +158,78 @@ export function DashboardShell({
       </View>
 
       {/* Main Content Area */}
-      <ScrollView
-        className="flex-1"
-        contentContainerStyle={{ paddingBottom: 24 }}
-        showsVerticalScrollIndicator={false}
-      >
-        {activeTab === 'home' && (
-          <View className="px-4">
-            {/* Hero Banner */}
-            {bannerVariant === 'aim_to_sell' ? (
-              <View
-                style={{ height: 170 }}
-                className="rounded-2xl overflow-hidden mb-5 bg-slate-900 justify-center items-center"
-              >
-                <Image
-                  source={DASHBOARD_IMAGES.aimToSellBanner}
-                  style={{ width: '100%', height: '100%', position: 'absolute' }}
-                  resizeMode="cover"
-                />
+      {activeTab === 'search' ? (
+        <View className="flex-1">
+          <MedicineSearchView
+            medicineList={medicineList}
+            themeVariant={themeVariant}
+            darkAccent={darkAccent}
+            showPharmacyName={isCream}
+            sourceLabel={medicineSourceLabel}
+            onQuickBill={onQuickBill}
+            onRefresh={onRefreshMedicines}
+          />
+        </View>
+      ) : (
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={{ paddingBottom: 24 }}
+          showsVerticalScrollIndicator={false}
+        >
+          {activeTab === 'home' && (
+            <View className="px-4">
+              {/* Hero Banner */}
+              {bannerVariant === 'aim_to_sell' ? (
                 <View
-                  style={{
-                    backgroundColor: 'rgba(15, 23, 42, 0.25)',
-                    position: 'absolute',
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                    left: 0,
-                  }}
-                />
-                <Text className="text-white text-2xl font-extrabold italic tracking-tight text-center px-4">
-                  Aim to Sell More
-                </Text>
-              </View>
-            ) : (
-              <View
-                style={{ height: 184 }}
-                className="rounded-2xl overflow-hidden mb-5 bg-amber-300"
-              >
-                <Image
-                  source={DASHBOARD_IMAGES.customerCapsulesBanner}
-                  style={{ width: '100%', height: '100%', position: 'absolute' }}
-                  resizeMode="cover"
-                />
-                <View className="p-5">
-                  <Text className="text-white text-2xl font-extrabold italic">
-                    Sync Pharma
-                  </Text>
-                  <Text className="text-slate-900 text-xs font-medium mt-1 max-w-[60%]">
-                    All kind of medicine available near you
-                  </Text>
-                </View>
-              </View>
-            )}
-
-            {/* Role-Specific Grid */}
-            {children}
-          </View>
-        )}
-
-        {activeTab === 'search' && (
-          <View className="px-4 pt-1">
-            <Text
-              style={{ color: textPrimary }}
-              className="text-lg font-bold mb-3"
-            >
-              Search Medicine
-            </Text>
-            <TextInput
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Search brand, generic, or category..."
-              placeholderTextColor="#94a3b8"
-              className="bg-white border border-slate-300 rounded-xl px-4 py-3 text-sm text-slate-900 mb-4"
-            />
-            {filteredMeds.length === 0 ? (
-              <View className="bg-white rounded-2xl p-6 items-center border border-slate-200">
-                <Text className="text-sm text-slate-500">
-                  No medicines found matching "{searchQuery}"
-                </Text>
-              </View>
-            ) : (
-              filteredMeds.map((med) => (
-                <View
-                  key={med.id}
-                  style={{
-                    borderColor: isCream ? '#e6d3be' : '#86efac',
-                    borderWidth: 1,
-                  }}
-                  className="bg-white rounded-2xl p-4 mb-3 flex-row justify-between items-center"
+                  style={{ height: 170 }}
+                  className="rounded-2xl overflow-hidden mb-5 bg-slate-900 justify-center items-center"
                 >
-                  <View className="flex-1 mr-3">
-                    <Text className="text-sm font-bold text-slate-900">
-                      {med.brandName} ({med.strength})
+                  <Image
+                    source={DASHBOARD_IMAGES.aimToSellBanner}
+                    style={{ width: '100%', height: '100%', position: 'absolute' }}
+                    resizeMode="cover"
+                  />
+                  <View
+                    style={{
+                      backgroundColor: 'rgba(15, 23, 42, 0.25)',
+                      position: 'absolute',
+                      top: 0,
+                      right: 0,
+                      bottom: 0,
+                      left: 0,
+                    }}
+                  />
+                  <Text className="text-white text-2xl font-extrabold italic tracking-tight text-center px-4">
+                    Aim to Sell More
+                  </Text>
+                </View>
+              ) : (
+                <View
+                  style={{ height: 184 }}
+                  className="rounded-2xl overflow-hidden mb-5 bg-amber-300"
+                >
+                  <Image
+                    source={DASHBOARD_IMAGES.customerCapsulesBanner}
+                    style={{ width: '100%', height: '100%', position: 'absolute' }}
+                    resizeMode="cover"
+                  />
+                  <View className="p-5">
+                    <Text className="text-white text-2xl font-extrabold italic">
+                      Sync Pharma
                     </Text>
-                    <Text className="text-xs text-slate-500 mt-0.5">
-                      {med.genericName} • {med.dosageForm}
+                    <Text className="text-slate-900 text-xs font-medium mt-1 max-w-[60%]">
+                      All kind of medicine available near you
                     </Text>
-                    <Text className="text-[11px] text-slate-500 mt-1">
-                      Stock: {med.quantityAvailable} • {med.shelfLocation}
-                    </Text>
-                  </View>
-                  <View className="items-end">
-                    <Text
-                      style={{ color: primaryColor }}
-                      className="text-sm font-bold mb-1.5"
-                    >
-                      ৳{med.sellingPrice.toFixed(2)}
-                    </Text>
-                    {onQuickBill && (
-                      <Pressable
-                        onPress={() => onQuickBill(med)}
-                        style={{ backgroundColor: primaryColor }}
-                        className="px-3 py-1.5 rounded-lg"
-                      >
-                        <Text className="text-white text-[11px] font-bold">
-                          {isCream ? 'Order' : 'Bill'}
-                        </Text>
-                      </Pressable>
-                    )}
                   </View>
                 </View>
-              ))
-            )}
-          </View>
-        )}
+              )}
 
-        {activeTab === 'cart' && (
+              {/* Role-Specific Grid */}
+              {children}
+            </View>
+          )}
+
+          {activeTab === 'cart' && (
           <View className="px-4 pt-1">
             <Text
               style={{ color: textPrimary }}
@@ -418,6 +361,34 @@ export function DashboardShell({
               </Pressable>
             </View>
 
+            {/* Clear Local Cache */}
+            {onClearCache && (
+              <Pressable
+                onPress={() => {
+                  Alert.alert(
+                    'Clear Local Cache',
+                    'Remove locally cached synced data from this device? Pending offline changes will be kept.',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Clear Cache',
+                        style: 'destructive',
+                        onPress: async () => {
+                          await onClearCache();
+                          Alert.alert('Cache Cleared', 'Local cached data has been removed.');
+                        },
+                      },
+                    ]
+                  );
+                }}
+                className="bg-amber-50 border border-amber-200 py-3.5 rounded-xl items-center justify-center mb-3"
+              >
+                <Text className="text-amber-800 text-sm font-bold">
+                  Clear Cached Data
+                </Text>
+              </Pressable>
+            )}
+
             {/* Sign Out */}
             <Pressable
               onPress={logout}
@@ -427,7 +398,8 @@ export function DashboardShell({
             </Pressable>
           </View>
         )}
-      </ScrollView>
+        </ScrollView>
+      )}
 
       {/* Bottom 4-Icon Navigation Bar */}
       <View

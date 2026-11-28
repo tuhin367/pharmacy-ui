@@ -34,6 +34,8 @@ export interface DashboardTileItem {
 export interface MedicineWithStock {
   id: string;
   batchId: string;
+  pharmacyId?: string;
+  pharmacyName?: string;
   brandName: string;
   genericName: string;
   strength: string;

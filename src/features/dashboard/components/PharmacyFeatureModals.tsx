@@ -53,7 +53,7 @@ export function PharmacyFeatureModals({
   activeModal,
   onClose,
   isOwner = false,
-  storeId = 'STORE-DEMO-01',
+  storeId = '',
   medicineList,
   recentBills,
   staffList,
@@ -202,7 +202,7 @@ export function PharmacyFeatureModals({
               <View>
                 <View className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-4">
                   <Text className="text-xs font-semibold text-emerald-900">
-                    Store ID: {storeId}
+                    Store ID: {storeId || 'Not assigned'}
                   </Text>
                   <Text className="text-[11px] text-emerald-700 mt-0.5">
                     {isOwner
@@ -211,7 +211,11 @@ export function PharmacyFeatureModals({
                   </Text>
                 </View>
 
-                {staffList.map((member) => {
+                {staffList.length === 0 ? (
+                  <Text className="text-sm text-slate-500 text-center py-6">
+                    No staff members found for this store.
+                  </Text>
+                ) : staffList.map((member) => {
                   const isManager = member.designation.toLowerCase().includes('manager');
                   const busy = updatingStaffId === member.id;
 
@@ -279,28 +283,34 @@ export function PharmacyFeatureModals({
                 <Text className="text-xs font-semibold text-slate-700 mb-1.5">
                   Select Medicine
                 </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
-                  {medicineList.map((m) => {
-                    const selected = chosenMed?.id === m.id;
-                    return (
-                      <Pressable
-                        key={m.id}
-                        onPress={() => setSelectedMedId(m.id)}
-                        style={{
-                          backgroundColor: selected ? '#00a86b' : '#f1f5f9',
-                        }}
-                        className="px-3.5 py-2 rounded-xl mr-2"
-                      >
-                        <Text
-                          style={{ color: selected ? '#ffffff' : '#1e293b' }}
-                          className="text-xs font-bold"
+                {medicineList.length === 0 ? (
+                  <Text className="text-xs text-slate-500 mb-3">
+                    No medicines in inventory yet. Add medicines first.
+                  </Text>
+                ) : (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
+                    {medicineList.map((m) => {
+                      const selected = chosenMed?.id === m.id;
+                      return (
+                        <Pressable
+                          key={m.id}
+                          onPress={() => setSelectedMedId(m.id)}
+                          style={{
+                            backgroundColor: selected ? '#00a86b' : '#f1f5f9',
+                          }}
+                          className="px-3.5 py-2 rounded-xl mr-2"
                         >
-                          {m.brandName} (৳{m.sellingPrice})
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+                          <Text
+                            style={{ color: selected ? '#ffffff' : '#1e293b' }}
+                            className="text-xs font-bold"
+                          >
+                            {m.brandName} (৳{m.sellingPrice})
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
 
                 <Text className="text-xs font-semibold text-slate-700 mb-1">
                   Quantity
@@ -359,8 +369,11 @@ export function PharmacyFeatureModals({
 
                 <Pressable
                   onPress={handleBillSubmit}
-                  disabled={submitting}
-                  style={{ backgroundColor: '#00a86b' }}
+                  disabled={submitting || !chosenMed}
+                  style={{
+                    backgroundColor: '#00a86b',
+                    opacity: submitting || !chosenMed ? 0.5 : 1,
+                  }}
                   className="py-3.5 rounded-xl items-center"
                 >
                   {submitting ? (
@@ -378,22 +391,12 @@ export function PharmacyFeatureModals({
             {(activeModal === 'entry_manual' || activeModal === 'entry_scan') && (
               <View>
                 {activeModal === 'entry_scan' && (
-                  <Pressable
-                    onPress={() => {
-                      setBrandName('Azithrocin 500');
-                      setGenericName('Azithromycin');
-                      setStrength('500 mg');
-                      setBatchNumber('AZ-2026-88');
-                      setSellingPrice('35');
-                      setQuantity('40');
-                    }}
-                    className="bg-slate-900 rounded-xl p-4 mb-4 items-center"
-                  >
+                  <View className="bg-slate-900 rounded-xl p-4 mb-4 items-center">
                     <Ionicons name="scan-outline" size={34} color="#34d399" />
                     <Text className="text-white text-xs font-bold mt-1.5">
-                      Tap to Auto-Fill from Sample OCR Strip
+                      Scan strip or enter detected medicine details below
                     </Text>
-                  </Pressable>
+                  </View>
                 )}
 
                 <Text className="text-xs font-semibold text-slate-700 mb-1">
@@ -402,7 +405,7 @@ export function PharmacyFeatureModals({
                 <TextInput
                   value={brandName}
                   onChangeText={setBrandName}
-                  placeholder="e.g. Napa Extra"
+                  placeholder="Enter brand name"
                   placeholderTextColor="#94a3b8"
                   className="border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 mb-2.5"
                 />
@@ -413,7 +416,7 @@ export function PharmacyFeatureModals({
                 <TextInput
                   value={genericName}
                   onChangeText={setGenericName}
-                  placeholder="e.g. Paracetamol"
+                  placeholder="Enter generic name"
                   placeholderTextColor="#94a3b8"
                   className="border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 mb-2.5"
                 />
@@ -517,45 +520,39 @@ export function PharmacyFeatureModals({
             {/* 5. SHELF LOCATION */}
             {activeModal === 'shelf_location' && (
               <View>
-                {medicineList.map((m) => (
-                  <View
-                    key={m.id}
-                    className="border border-slate-200 rounded-xl p-3.5 mb-2.5 flex-row justify-between items-center"
-                  >
-                    <View>
-                      <Text className="text-sm font-bold text-slate-900">
-                        {m.brandName} ({m.strength})
-                      </Text>
-                      <Text className="text-xs text-slate-500">{m.genericName}</Text>
+                {medicineList.length === 0 ? (
+                  <Text className="text-sm text-slate-500 text-center py-6">
+                    No medicines in inventory yet.
+                  </Text>
+                ) : (
+                  medicineList.map((m) => (
+                    <View
+                      key={m.id}
+                      className="border border-slate-200 rounded-xl p-3.5 mb-2.5 flex-row justify-between items-center"
+                    >
+                      <View>
+                        <Text className="text-sm font-bold text-slate-900">
+                          {m.brandName} ({m.strength})
+                        </Text>
+                        <Text className="text-xs text-slate-500">{m.genericName}</Text>
+                      </View>
+                      <View className="bg-emerald-50 px-2.5 py-1 rounded-lg">
+                        <Text className="text-[11px] font-bold text-emerald-700">
+                          {m.shelfLocation}
+                        </Text>
+                      </View>
                     </View>
-                    <View className="bg-emerald-50 px-2.5 py-1 rounded-lg">
-                      <Text className="text-[11px] font-bold text-emerald-700">
-                        {m.shelfLocation}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
+                  ))
+                )}
               </View>
             )}
 
             {/* 6. SUPPLIERS */}
             {activeModal === 'suppliers' && (
               <View>
-                {[
-                  { name: 'Square Pharmaceuticals Depot', phone: '01711-000111', area: 'Dhanmondi' },
-                  { name: 'Beximco Pharma Distributor', phone: '01811-222333', area: 'Motijheel' },
-                  { name: 'Incepta Med Supply', phone: '01911-444555', area: 'Mirpur' },
-                ].map((sup, idx) => (
-                  <View
-                    key={idx}
-                    className="border border-slate-200 rounded-xl p-3.5 mb-2.5"
-                  >
-                    <Text className="text-sm font-bold text-slate-900">{sup.name}</Text>
-                    <Text className="text-xs text-slate-500 mt-0.5">
-                      📞 {sup.phone} • {sup.area}
-                    </Text>
-                  </View>
-                ))}
+                <Text className="text-sm text-slate-500 text-center py-6">
+                  No suppliers loaded here. Open the Suppliers screen to manage suppliers.
+                </Text>
               </View>
             )}
 
@@ -596,56 +593,55 @@ export function PharmacyFeatureModals({
             {/* 8. CATEGORIES */}
             {activeModal === 'categories' && (
               <View>
-                {(categories.length > 0
-                  ? categories
-                  : [
-                      { id: '1', categoryName: 'Analgesics & Antipyretics', description: 'Pain & fever relief' },
-                      { id: '2', categoryName: 'Antibiotics', description: 'Bacterial infection treatments' },
-                      { id: '3', categoryName: 'Gastric & Antacids', description: 'Acidity & ulcer care' },
-                    ]
-                ).map((cat: any) => (
-                  <View
-                    key={cat.id}
-                    className="border border-amber-200 bg-amber-50/40 rounded-xl p-3.5 mb-2.5"
-                  >
-                    <Text className="text-sm font-bold text-slate-900">
-                      {cat.categoryName}
-                    </Text>
-                    {cat.description && (
-                      <Text className="text-xs text-slate-600 mt-0.5">
-                        {cat.description}
+                {categories.length === 0 ? (
+                  <Text className="text-sm text-slate-500 text-center py-6">
+                    No medicine categories found.
+                  </Text>
+                ) : (
+                  categories.map((cat: any) => (
+                    <View
+                      key={cat.id}
+                      className="border border-amber-200 bg-amber-50/40 rounded-xl p-3.5 mb-2.5"
+                    >
+                      <Text className="text-sm font-bold text-slate-900">
+                        {cat.categoryName}
                       </Text>
-                    )}
-                  </View>
-                ))}
+                      {cat.description && (
+                        <Text className="text-xs text-slate-600 mt-0.5">
+                          {cat.description}
+                        </Text>
+                      )}
+                    </View>
+                  ))
+                )}
               </View>
             )}
 
             {/* 9. MAP & SHOPS */}
             {(activeModal === 'search_shop' || activeModal === 'map') && (
               <View>
-                {(pharmacies.length > 0
-                  ? pharmacies
-                  : [
-                      { id: 'p1', pharmacyName: 'City Care Pharmacy', address: 'Dhanmondi Road 5, Dhaka', phone: '01700000000' },
-                      { id: 'p2', pharmacyName: 'Insa Pharmacy', address: '24 Dhanmondi, Dhaka', phone: '01531888487' },
-                    ]
-                ).map((p: any) => (
-                  <View
-                    key={p.id}
-                    className="border border-slate-200 rounded-xl p-3.5 mb-2.5 flex-row items-center"
-                  >
-                    <Ionicons name="location" size={22} color="#00a86b" />
-                    <View className="ml-3 flex-1">
-                      <Text className="text-sm font-bold text-slate-900">
-                        {p.pharmacyName}
-                      </Text>
-                      <Text className="text-xs text-slate-500 mt-0.5">
-                        {p.address} • {p.phone}
-                      </Text>
+                {pharmacies.length === 0 ? (
+                  <Text className="text-sm text-slate-500 text-center py-6">
+                    No pharmacies found in local storage.
+                  </Text>
+                ) : (
+                  pharmacies.map((p: any) => (
+                    <View
+                      key={p.id}
+                      className="border border-slate-200 rounded-xl p-3.5 mb-2.5 flex-row items-center"
+                    >
+                      <Ionicons name="location" size={22} color="#00a86b" />
+                      <View className="ml-3 flex-1">
+                        <Text className="text-sm font-bold text-slate-900">
+                          {p.pharmacyName}
+                        </Text>
+                        <Text className="text-xs text-slate-500 mt-0.5">
+                          {p.address} • {p.phone}
+                        </Text>
+                      </View>
                     </View>
-                  </View>
-                ))}
+                  ))
+                )}
               </View>
             )}
 

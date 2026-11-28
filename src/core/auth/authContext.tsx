@@ -10,6 +10,7 @@ import {
   AuthSession,
   PendingRegistrationPayload,
 } from '@/core/sync/syncEngine';
+import { clearLocalCacheData } from '@/features/medicines/medicineService';
 
 interface AuthContextType {
   session: AuthSession | null;
@@ -230,6 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Sign Out handler
   const logout = async () => {
     try {
+      await clearLocalCacheData();
       await db.delete(syncMeta).where(eq(syncMeta.key, 'active_session'));
       setSession(null);
     } catch (err) {
