@@ -91,6 +91,10 @@ export function MintRoleDashboard({
       router.push('/reports' as any);
       return;
     }
+    if (key === 'search_shop') {
+      router.push('/shops' as any);
+      return;
+    }
     setActiveModal(key);
   };
 

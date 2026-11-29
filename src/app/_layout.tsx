@@ -56,6 +56,7 @@ function NavigationRoot() {
       <Stack.Screen name="staff/index" options={{ headerShown: false }} />
       <Stack.Screen name="reports/index" options={{ headerShown: false }} />
       <Stack.Screen name="reports/[type]" options={{ headerShown: false }} />
+      <Stack.Screen name="shops/index" options={{ headerShown: false }} />
       <Stack.Screen name="explore" options={{ title: 'Explore' }} />
     </Stack>
   );
