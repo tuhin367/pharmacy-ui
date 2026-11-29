@@ -179,6 +179,55 @@ export async function clearLocalCacheData(): Promise<void> {
   await db.delete(user).where(eq(user.syncStatus, 'SYNCED'));
   await db.delete(syncMeta).where(eq(syncMeta.key, 'last_synced_at'));
   await db.delete(syncMeta).where(eq(syncMeta.key, INVENTORY_EXTRA_META_KEY));
+  await db.delete(syncMeta).where(eq(syncMeta.key, 'shelves_cache_v1'));
+}
+
+/**
+ * Updates cached `shelfLocation` metadata on matching local batches when shelves
+ * are fetched or saved, keeping Search Medicine & Billing shelves in sync offline.
+ */
+export async function applyShelfLocationsToLocalBatches(
+  pharmacyId: string,
+  assignments: Array<{ medicineNames: string[]; shelfLabel: string }>
+): Promise<void> {
+  const [allMeds, allBatches, extraMap] = await Promise.all([
+    db.select().from(meds),
+    db.select().from(medBatch),
+    loadInventoryExtraMeta(),
+  ]);
+
+  const medIdsByLowerName = new Map<string, string[]>();
+  for (const m of allMeds) {
+    if (m.deletedAt) continue;
+    const key = m.brandName.trim().toLowerCase();
+    const list = medIdsByLowerName.get(key) || [];
+    list.push(m.id);
+    medIdsByLowerName.set(key, list);
+  }
+
+  let changed = false;
+  for (const item of assignments) {
+    if (!item.shelfLabel.trim()) continue;
+    for (const rawName of item.medicineNames) {
+      const medIds = medIdsByLowerName.get(rawName.trim().toLowerCase()) || [];
+      for (const medId of medIds) {
+        const matchingBatches = allBatches.filter(
+          (b) => !b.deletedAt && b.medId === medId && (!pharmacyId || b.pharmacyId === pharmacyId)
+        );
+        for (const batch of matchingBatches) {
+          extraMap[batch.id] = {
+            ...extraMap[batch.id],
+            shelfLocation: item.shelfLabel.trim(),
+          };
+          changed = true;
+        }
+      }
+    }
+  }
+
+  if (changed) {
+    await saveInventoryExtraMeta(extraMap);
+  }
 }
 
 async function getSessionPharmacyMap(): Promise<Map<string, string>> {

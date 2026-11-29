@@ -79,6 +79,10 @@ export function MintRoleDashboard({
       router.push('/bills/generate' as any);
       return;
     }
+    if (key === 'shelf_location') {
+      router.push('/shelves' as any);
+      return;
+    }
     setActiveModal(key);
   };
 
