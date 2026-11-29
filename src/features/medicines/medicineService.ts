@@ -180,6 +180,7 @@ export async function clearLocalCacheData(): Promise<void> {
   await db.delete(syncMeta).where(eq(syncMeta.key, 'last_synced_at'));
   await db.delete(syncMeta).where(eq(syncMeta.key, INVENTORY_EXTRA_META_KEY));
   await db.delete(syncMeta).where(eq(syncMeta.key, 'shelves_cache_v1'));
+  await db.delete(syncMeta).where(eq(syncMeta.key, 'staff_attendance_v1'));
 }
 
 /**

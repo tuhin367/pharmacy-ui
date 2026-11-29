@@ -83,6 +83,14 @@ export function MintRoleDashboard({
       router.push('/shelves' as any);
       return;
     }
+    if (key === 'staff') {
+      router.push('/staff' as any);
+      return;
+    }
+    if (key === 'report') {
+      router.push('/reports' as any);
+      return;
+    }
     setActiveModal(key);
   };
 
