@@ -2,12 +2,21 @@ import NetInfo from '@react-native-community/netinfo';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { items, syncMeta } from '../db/schema';
-import { apiClient, API_URL } from '../api/apiClient';
-import { syncPendingSuppliers } from '@/features/suppliers/supplierService';
-import { syncPendingInventoryUpdates } from '@/features/medicines/medicineService';
-import { syncPendingBills } from '@/features/bills/billService';
-import { syncPendingShelves } from '@/features/shelves/shelfService';
-import { syncPendingStaffActions } from '@/features/staff/staffService';
+import {
+  apiClient,
+  getCurrentApiUrl,
+  loadRuntimeApiUrl,
+  setRuntimeApiUrl,
+} from '../api/apiClient';
+import { syncPendingSuppliers, fetchSuppliersForPharmacy } from '@/features/suppliers/supplierService';
+import {
+  syncPendingInventoryUpdates,
+  fetchMedicinesOfflineFirst,
+} from '@/features/medicines/medicineService';
+import { syncPendingBills, fetchBillsForPharmacy } from '@/features/bills/billService';
+import { syncPendingShelves, fetchShelvesForPharmacy } from '@/features/shelves/shelfService';
+import { syncPendingStaffActions, fetchStaffForPharmacy } from '@/features/staff/staffService';
+import { fetchNearbyAndOtherPharmacies } from '@/features/pharmacies/pharmacyService';
 
 export type SyncState = 'IDLE' | 'SYNCING' | 'SUCCESS' | 'ERROR' | 'OFFLINE';
 type SyncListener = (state: SyncState, message?: string) => void;
@@ -108,21 +117,140 @@ export function buildAuthSession(
 }
 
 let currentSyncState: SyncState = 'IDLE';
+let lastSyncMessage: string | undefined;
 const listeners = new Set<SyncListener>();
 
 function setSyncState(state: SyncState, message?: string) {
   currentSyncState = state;
+  lastSyncMessage = message;
   listeners.forEach((listener) => listener(state, message));
+}
+
+async function getActiveSessionFromDb(): Promise<AuthSession | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(syncMeta)
+      .where(eq(syncMeta.key, 'active_session'));
+    if (rows[0]?.value) {
+      return JSON.parse(rows[0].value) as AuthSession;
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return null;
+}
+
+/**
+ * Optional legacy `items` delta sync (skipped gracefully if the NestJS + MySQL
+ * backend exposes domain REST endpoints instead of `/api/sync/pull`).
+ */
+async function syncLegacyItemsIfSupported(): Promise<void> {
+  try {
+    const pending = await db
+      .select()
+      .from(items)
+      .where(eq(items.syncStatus, 'PENDING'));
+
+    if (pending.length > 0) {
+      await apiClient.post('/sync/push', { changes: pending }, { timeout: 5000 });
+      for (const row of pending) {
+        await db
+          .update(items)
+          .set({ syncStatus: 'SYNCED' })
+          .where(and(eq(items.id, row.id), eq(items.updatedAt, row.updatedAt)));
+      }
+    }
+
+    let hasMore = true;
+    while (hasMore) {
+      const cursorRow = await db
+        .select()
+        .from(syncMeta)
+        .where(eq(syncMeta.key, 'last_synced_at'));
+      const since = cursorRow[0] ? Number(cursorRow[0].value) : 0;
+
+      const { data } = await apiClient.get('/sync/pull', {
+        params: { since, limit: 500 },
+        timeout: 5000,
+      });
+
+      const changes = (data.changes ?? []) as Array<{
+        id: string;
+        title: string;
+        notes: string | null;
+        updatedAt: number;
+        deletedAt: number | null;
+      }>;
+
+      for (const remote of changes) {
+        const localRows = await db
+          .select()
+          .from(items)
+          .where(eq(items.id, remote.id));
+        const local = localRows[0];
+
+        if (local) {
+          if (local.syncStatus === 'PENDING' && local.updatedAt > remote.updatedAt) {
+            continue;
+          }
+          await db
+            .update(items)
+            .set({
+              title: remote.title,
+              notes: remote.notes,
+              updatedAt: remote.updatedAt,
+              deletedAt: remote.deletedAt,
+              syncStatus: 'SYNCED',
+            })
+            .where(eq(items.id, remote.id));
+        } else {
+          await db.insert(items).values({
+            id: remote.id,
+            title: remote.title,
+            notes: remote.notes,
+            updatedAt: remote.updatedAt,
+            deletedAt: remote.deletedAt,
+            syncStatus: 'SYNCED',
+          });
+        }
+      }
+
+      const nextCursor = data.nextCursor ?? data.serverTimestamp;
+      if (nextCursor) {
+        await db
+          .insert(syncMeta)
+          .values({ key: 'last_synced_at', value: String(nextCursor) })
+          .onConflictDoUpdate({
+            target: syncMeta.key,
+            set: { value: String(nextCursor) },
+          });
+      }
+
+      hasMore = Boolean(data.hasMore && changes.length > 0);
+    }
+  } catch (err: any) {
+    // MySQL NestJS backend uses domain endpoints (/api/inventory, /api/bills, etc.);
+    // ignore 404/401 on legacy starter `/sync/pull`, but propagate real network failures.
+    if (err?.isNetworkError) {
+      throw err;
+    }
+  }
 }
 
 export const syncEngine = {
   getApiUrl(): string {
-    return API_URL;
+    return getCurrentApiUrl();
+  },
+
+  async setCustomApiUrl(url: string | null): Promise<string> {
+    const updated = await setRuntimeApiUrl(url);
+    return updated;
   },
 
   subscribe(listener: SyncListener) {
     listeners.add(listener);
-    listener(currentSyncState);
+    listener(currentSyncState, lastSyncMessage);
     return () => {
       listeners.delete(listener);
     };
@@ -130,6 +258,10 @@ export const syncEngine = {
 
   getState(): SyncState {
     return currentSyncState;
+  },
+
+  getLastMessage(): string | undefined {
+    return lastSyncMessage;
   },
 
   async syncPendingRegistration(): Promise<{
@@ -198,7 +330,6 @@ export const syncEngine = {
         resData = res.data;
       }
 
-      // Build session from backend response (supports both snake_case and camelCase)
       const sessionData = buildAuthSession(resData, {
         fullName: pending.data.fullName,
         phone: pending.data.phone,
@@ -214,7 +345,6 @@ export const syncEngine = {
               : 'Staff',
       });
 
-      // 1. Save session to SQLite syncMeta
       await db
         .insert(syncMeta)
         .values({
@@ -226,7 +356,6 @@ export const syncEngine = {
           set: { value: JSON.stringify(sessionData) },
         });
 
-      // 2. Clear pending_registration
       await db.delete(syncMeta).where(eq(syncMeta.key, 'pending_registration'));
 
       return {
@@ -236,6 +365,7 @@ export const syncEngine = {
       };
     } catch (err: any) {
       const isNetwork =
+        Boolean(err?.isNetworkError) ||
         err.message?.includes('Network Error') ||
         err.message?.includes('Cannot reach backend') ||
         err.code === 'ERR_NETWORK';
@@ -253,6 +383,8 @@ export const syncEngine = {
       return { success: false, message: 'Sync already in progress' };
     }
 
+    const activeApiUrl = await loadRuntimeApiUrl();
+
     const netState = await NetInfo.fetch();
     if (!netState.isConnected || netState.isInternetReachable === false) {
       setSyncState('OFFLINE', 'Device is offline');
@@ -261,7 +393,17 @@ export const syncEngine = {
 
     setSyncState('SYNCING');
     try {
-      // 0. Auto-sync any offline pending account registration, suppliers, inventory updates, bills, shelves & staff first
+      // 1. Verify NestJS + MySQL server reachability first via lightweight health/pharmacies ping
+      try {
+        await apiClient.get('/api/pharmacies', { params: { limit: 1 }, timeout: 4500 });
+      } catch (pingErr: any) {
+        if (pingErr?.isNetworkError) {
+          throw pingErr;
+        }
+        // Any HTTP response (e.g. 401/404) confirms NestJS server is reachable
+      }
+
+      // 2. PUSH all offline queues to MySQL via NestJS REST endpoints
       await syncEngine.syncPendingRegistration();
       await syncPendingSuppliers();
       await syncPendingInventoryUpdates();
@@ -269,107 +411,51 @@ export const syncEngine = {
       await syncPendingShelves();
       await syncPendingStaffActions();
 
-      // 1. PUSH: Fetch local pending rows
-      const pending = await db
-        .select()
-        .from(items)
-        .where(eq(items.syncStatus, 'PENDING'));
+      // 3. PULL fresh MySQL data into local SQLite for authenticated users
+      const session = await getActiveSessionFromDb();
+      if (session) {
+        const pharmacyId = session.pharmacyId || '';
+        const isCustomer = session.role === 'customer';
+        const isAdmin = session.role === 'owner' || session.role === 'manager';
 
-      if (pending.length > 0) {
-        // Send batch to backend via authenticated apiClient
-        await apiClient.post('/sync/push', { changes: pending });
-
-        // Concurrency-safe status update:
-        // Only mark SYNCED if the row's updatedAt matches what was pushed.
-        for (const row of pending) {
-          await db
-            .update(items)
-            .set({ syncStatus: 'SYNCED' })
-            .where(and(eq(items.id, row.id), eq(items.updatedAt, row.updatedAt)));
-        }
+        await Promise.allSettled([
+          fetchMedicinesOfflineFirst({ role: session.role, pharmacyId }),
+          fetchNearbyAndOtherPharmacies(pharmacyId),
+          ...(!isCustomer
+            ? [
+                fetchSuppliersForPharmacy(),
+                fetchBillsForPharmacy(pharmacyId),
+                fetchShelvesForPharmacy(pharmacyId),
+              ]
+            : []),
+          ...(isAdmin ? [fetchStaffForPharmacy({ pharmacyId })] : []),
+        ]);
       }
 
-      // 2. PULL: Fetch delta changes using cursor with pagination support
-      let hasMore = true;
-      while (hasMore) {
-        const cursorRow = await db
-          .select()
-          .from(syncMeta)
-          .where(eq(syncMeta.key, 'last_synced_at'));
-        const since = cursorRow[0] ? Number(cursorRow[0].value) : 0;
+      // 4. Optional legacy starter `items` sync (404-tolerant for MySQL NestJS backend)
+      await syncLegacyItemsIfSupported();
 
-        const { data } = await apiClient.get('/sync/pull', {
-          params: { since, limit: 500 },
+      await db
+        .insert(syncMeta)
+        .values({ key: 'last_synced_at', value: String(Date.now()) })
+        .onConflictDoUpdate({
+          target: syncMeta.key,
+          set: { value: String(Date.now()) },
         });
 
-        const changes = (data.changes ?? []) as Array<{
-          id: string;
-          title: string;
-          notes: string | null;
-          updatedAt: number;
-          deletedAt: number | null;
-        }>;
-
-        for (const remote of changes) {
-          const localRows = await db
-            .select()
-            .from(items)
-            .where(eq(items.id, remote.id));
-          const local = localRows[0];
-
-          if (local) {
-            // Last-Write-Wins check: protect local un-pushed edits
-            if (local.syncStatus === 'PENDING' && local.updatedAt > remote.updatedAt) {
-              continue;
-            }
-
-            // Remote is newer or local is already SYNCED -> update local record
-            await db
-              .update(items)
-              .set({
-                title: remote.title,
-                notes: remote.notes,
-                updatedAt: remote.updatedAt,
-                deletedAt: remote.deletedAt,
-                syncStatus: 'SYNCED',
-              })
-              .where(eq(items.id, remote.id));
-          } else {
-            // Insert remote record
-            await db.insert(items).values({
-              id: remote.id,
-              title: remote.title,
-              notes: remote.notes,
-              updatedAt: remote.updatedAt,
-              deletedAt: remote.deletedAt,
-              syncStatus: 'SYNCED',
-            });
-          }
-        }
-
-        const nextCursor = data.nextCursor ?? data.serverTimestamp;
-        if (nextCursor) {
-          await db
-            .insert(syncMeta)
-            .values({ key: 'last_synced_at', value: String(nextCursor) })
-            .onConflictDoUpdate({
-              target: syncMeta.key,
-              set: { value: String(nextCursor) },
-            });
-        }
-
-        hasMore = Boolean(data.hasMore && changes.length > 0);
-      }
-
-      setSyncState('SUCCESS');
-      return { success: true };
+      setSyncState('SUCCESS', `Synced with MySQL backend (${activeApiUrl})`);
+      return { success: true, message: 'Synced with MySQL backend' };
     } catch (error: any) {
       const rawMsg = error.message || 'Sync failed';
-      console.log(`[SyncEngine] Sync error against ${API_URL}:`, rawMsg);
+      console.log(`[SyncEngine] Sync error against ${activeApiUrl}:`, rawMsg);
 
       let displayMsg = rawMsg;
-      if (rawMsg.includes('Network Error') || rawMsg.includes('Cannot reach backend')) {
-        displayMsg = `Cannot connect to server at ${API_URL}`;
+      if (
+        error?.isNetworkError ||
+        rawMsg.includes('Network Error') ||
+        rawMsg.includes('Cannot reach backend')
+      ) {
+        displayMsg = `Cannot connect to NestJS/MySQL server at ${activeApiUrl}`;
       }
 
       setSyncState('ERROR', displayMsg);

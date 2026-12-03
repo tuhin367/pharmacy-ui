@@ -5,31 +5,120 @@ import { db } from '@/core/db/client';
 import { syncMeta } from '@/core/db/schema';
 import { eq } from 'drizzle-orm';
 
-// Resolves backend API URL based on environment:
-// 1. Checks EXPO_PUBLIC_API_URL in .env
-// 2. On Web, defaults to http://localhost:4000/api
-// 3. In physical device/Expo Go, extracts host machine IP (e.g. 192.168.0.x:4000/api)
-// 4. On Android emulator, defaults to http://10.0.2.2:4000/api
+let _runtimeApiUrlOverride: string | null = null;
+let _runtimeApiLoaded = false;
+
+function isPrivateLanOrLocalUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/i.test(
+    url.trim()
+  );
+}
+
+function normalizeApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return trimmed;
+  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
+}
+
+function extractLiveExpoHostIp(): string | null {
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
+    (Constants as any).manifest?.debuggerHost;
+
+  if (!hostUri || typeof hostUri !== 'string') return null;
+  const host = hostUri.split(':')[0]?.trim();
+  if (!host || host === 'localhost' || host === '127.0.0.1') return null;
+  return host;
+}
+
+/**
+ * Resolves the NestJS + MySQL backend API URL based on environment:
+ * 1. Runtime override saved in SQLite `custom_api_url` (if configured in Settings)
+ * 2. On Web, uses `window.location.hostname` / `localhost:4000/api` when `.env` has a LAN IP
+ * 3. In Expo Go / physical device, auto-detects the live Metro bundler host IP so DHCP Wi-Fi changes work automatically
+ * 4. Explicit `EXPO_PUBLIC_API_URL` from `.env`
+ * 5. Android emulator fallback (`10.0.2.2:4000/api`) or current machine IP
+ */
 export function resolveApiUrl(): string {
-  if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL;
+  if (_runtimeApiUrlOverride) {
+    return _runtimeApiUrlOverride;
   }
 
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+
   if (Platform.OS === 'web') {
+    if (envUrl && !isPrivateLanOrLocalUrl(envUrl)) {
+      return normalizeApiBaseUrl(envUrl);
+    }
+    if (typeof window !== 'undefined' && window.location?.hostname) {
+      return `http://${window.location.hostname}:4000/api`;
+    }
     return 'http://localhost:4000/api';
   }
 
-  const hostUri = Constants.expoConfig?.hostUri;
-  if (hostUri) {
-    const host = hostUri.split(':')[0];
-    return `http://${host}:4000/api`;
+  const liveHost = extractLiveExpoHostIp();
+  if (liveHost && (!envUrl || isPrivateLanOrLocalUrl(envUrl))) {
+    return `http://${liveHost}:4000/api`;
+  }
+
+  if (envUrl) {
+    return normalizeApiBaseUrl(envUrl);
   }
 
   if (Platform.OS === 'android') {
     return 'http://10.0.2.2:4000/api';
   }
 
-  return 'http://192.168.0.193:4000/api';
+  return 'http://192.168.0.105:4000/api';
+}
+
+export async function loadRuntimeApiUrl(): Promise<string> {
+  if (!_runtimeApiLoaded) {
+    try {
+      const rows = await db
+        .select()
+        .from(syncMeta)
+        .where(eq(syncMeta.key, 'custom_api_url'));
+      if (rows[0]?.value?.trim()) {
+        _runtimeApiUrlOverride = normalizeApiBaseUrl(rows[0].value);
+      }
+    } catch {
+      // Ignore SQLite read error on initial bootstrap
+    } finally {
+      _runtimeApiLoaded = true;
+    }
+  }
+  const resolved = resolveApiUrl();
+  apiClient.defaults.baseURL = resolved;
+  return resolved;
+}
+
+export async function setRuntimeApiUrl(customUrl: string | null): Promise<string> {
+  if (customUrl && customUrl.trim()) {
+    const normalized = normalizeApiBaseUrl(customUrl);
+    _runtimeApiUrlOverride = normalized;
+    _runtimeApiLoaded = true;
+    await db
+      .insert(syncMeta)
+      .values({ key: 'custom_api_url', value: normalized })
+      .onConflictDoUpdate({
+        target: syncMeta.key,
+        set: { value: normalized },
+      });
+  } else {
+    _runtimeApiUrlOverride = null;
+    _runtimeApiLoaded = true;
+    await db.delete(syncMeta).where(eq(syncMeta.key, 'custom_api_url'));
+  }
+
+  const resolved = resolveApiUrl();
+  apiClient.defaults.baseURL = resolved;
+  return resolved;
+}
+
+export function getCurrentApiUrl(): string {
+  return resolveApiUrl();
 }
 
 export const API_URL = resolveApiUrl();
@@ -43,9 +132,12 @@ export const apiClient = axios.create({
   },
 });
 
-// Attach JWT access token to every outgoing request if available
+// Attach dynamic baseURL, JWT access token, and active pharmacy header to every request
 apiClient.interceptors.request.use(
   async (config) => {
+    const activeBaseUrl = await loadRuntimeApiUrl();
+    config.baseURL = activeBaseUrl;
+
     // Normalize URL so leading '/api/' doesn't cause duplicate path with baseURL
     if (config.url?.startsWith('/api/')) {
       config.url = config.url.replace(/^\/api/, '');
@@ -78,6 +170,7 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
+    const targetUrl = error.config?.baseURL || getCurrentApiUrl();
     let message = 'An unexpected error occurred. Please check your network connection.';
     const data = error.response?.data;
     if (data?.message) {
@@ -109,9 +202,9 @@ apiClient.interceptors.response.use(
         message = `${message} (${detailsText})`;
       }
     } else if (error.code === 'ECONNABORTED') {
-      message = 'Request timed out. Please check if your backend server is running.';
+      message = `Request timed out against ${targetUrl}. Please check if your NestJS + MySQL server is running.`;
     } else if (error.message?.includes('Network Error') || error.code === 'ERR_NETWORK') {
-      message = `Cannot reach backend at ${API_URL}. Please ensure your NestJS server is running.`;
+      message = `Cannot reach backend at ${targetUrl}. Please ensure your NestJS + MySQL server is running.`;
     } else if (error.message) {
       message = error.message;
     }

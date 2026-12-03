@@ -5,6 +5,7 @@ import {
   Pressable,
   ScrollView,
   Image,
+  TextInput,
   ActivityIndicator,
   Alert,
 } from 'react-native';
@@ -56,9 +57,18 @@ export function DashboardShell({
   const { session, logout } = useAuth();
   const [darkAccent, setDarkAccent] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>(syncEngine.getState());
+  const [syncMessage, setSyncMessage] = useState<string | undefined>(
+    syncEngine.getLastMessage()
+  );
+  const [apiUrlInput, setApiUrlInput] = useState<string>(syncEngine.getApiUrl());
+  const [editingApiUrl, setEditingApiUrl] = useState(false);
 
   React.useEffect(() => {
-    return syncEngine.subscribe((s) => setSyncState(s));
+    return syncEngine.subscribe((s, msg) => {
+      setSyncState(s);
+      setSyncMessage(msg);
+      setApiUrlInput(syncEngine.getApiUrl());
+    });
   }, []);
 
   const isCream = themeVariant === 'cream';
@@ -334,9 +344,9 @@ export function DashboardShell({
 
             {/* Sync Engine Card */}
             <View className="bg-white rounded-2xl p-5 border border-slate-200 mb-4">
-              <View className="flex-row justify-between items-center mb-3">
+              <View className="flex-row justify-between items-center mb-1.5">
                 <Text className="text-xs font-bold text-slate-700">
-                  Sync Engine Status
+                  MySQL Sync Engine Status
                 </Text>
                 <Text
                   style={{ color: primaryColor }}
@@ -345,6 +355,69 @@ export function DashboardShell({
                   {syncState}
                 </Text>
               </View>
+
+              <Text className="text-[11px] text-slate-500 mb-2" numberOfLines={2}>
+                Server: {syncEngine.getApiUrl()}
+              </Text>
+
+              {syncMessage ? (
+                <Text
+                  style={{
+                    color: syncState === 'ERROR' ? '#dc2626' : '#64748b',
+                  }}
+                  className="text-[11px] mb-3"
+                >
+                  {syncMessage}
+                </Text>
+              ) : null}
+
+              {editingApiUrl ? (
+                <View className="mb-3">
+                  <TextInput
+                    value={apiUrlInput}
+                    onChangeText={setApiUrlInput}
+                    placeholder="http://192.168.0.105:4000/api"
+                    placeholderTextColor="#94a3b8"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 mb-2"
+                  />
+                  <View className="flex-row gap-2">
+                    <Pressable
+                      onPress={async () => {
+                        const updated = await syncEngine.setCustomApiUrl(apiUrlInput);
+                        setApiUrlInput(updated);
+                        setEditingApiUrl(false);
+                        syncEngine.run();
+                      }}
+                      style={{ backgroundColor: primaryColor }}
+                      className="flex-1 py-2 rounded-lg items-center"
+                    >
+                      <Text className="text-white text-xs font-bold">Save & Sync</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={async () => {
+                        const reset = await syncEngine.setCustomApiUrl(null);
+                        setApiUrlInput(reset);
+                        setEditingApiUrl(false);
+                      }}
+                      className="bg-slate-100 px-3 py-2 rounded-lg items-center"
+                    >
+                      <Text className="text-slate-700 text-xs font-bold">Auto</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={() => setEditingApiUrl(true)}
+                  className="mb-3 self-start"
+                >
+                  <Text style={{ color: primaryColor }} className="text-[11px] font-bold">
+                    Change Server URL
+                  </Text>
+                </Pressable>
+              )}
+
               <Pressable
                 onPress={() => syncEngine.run()}
                 disabled={syncState === 'SYNCING'}
